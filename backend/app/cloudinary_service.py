@@ -34,23 +34,58 @@ CLOUDINARY_FOLDER_VIDEO_ASSESSMENTS = "skillsphere/video-assessments"
 CLOUDINARY_FOLDER_LIVE_INTERVIEWS = "skillsphere/live-interviews"
 
 
-def is_cloudinary_configured() -> bool:
+def _get_cloudinary_credentials() -> tuple[str, str, str]:
     settings = get_settings()
-    return bool(
-        settings.cloudinary_cloud_name
-        and settings.cloudinary_api_key
-        and settings.cloudinary_api_secret
-    )
+    if settings.app_env.strip().lower() == "qa":
+        cloud_name = settings.qa_cloudinary_cloud_name.strip()
+        api_key = settings.qa_cloudinary_api_key.strip()
+        api_secret = settings.qa_cloudinary_api_secret.strip()
+        if not all((cloud_name, api_key, api_secret)):
+            raise HTTPException(
+                status_code=503,
+                detail="QA Cloudinary is not configured. Set QA_CLOUDINARY_CLOUD_NAME, QA_CLOUDINARY_API_KEY, and QA_CLOUDINARY_API_SECRET.",
+            )
+
+        production_values = (
+            settings.cloudinary_cloud_name.strip(),
+            settings.cloudinary_api_key.strip(),
+            settings.cloudinary_api_secret.strip(),
+        )
+        if any(value and value == production for value, production in zip(
+            (cloud_name, api_key, api_secret), production_values
+        )):
+            raise HTTPException(
+                status_code=503,
+                detail="QA Cloudinary credentials must belong to an isolated QA account.",
+            )
+        return cloud_name, api_key, api_secret
+
+    # Preserve the existing non-QA configuration behavior exactly.
+    cloud_name = settings.cloudinary_cloud_name
+    api_key = settings.cloudinary_api_key
+    api_secret = settings.cloudinary_api_secret
+    if not all((cloud_name, api_key, api_secret)):
+        raise HTTPException(
+            status_code=503,
+            detail="Cloudinary recording storage is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET.",
+        )
+    return cloud_name, api_key, api_secret
+
+
+def is_cloudinary_configured() -> bool:
+    try:
+        _get_cloudinary_credentials()
+    except HTTPException:
+        return False
+    return True
 
 
 def configure_cloudinary() -> None:
-    settings = get_settings()
-    if not is_cloudinary_configured():
-        raise HTTPException(status_code=503, detail="Cloudinary recording storage is not configured.")
+    cloud_name, api_key, api_secret = _get_cloudinary_credentials()
     cloudinary.config(
-        cloud_name=settings.cloudinary_cloud_name,
-        api_key=settings.cloudinary_api_key,
-        api_secret=settings.cloudinary_api_secret,
+        cloud_name=cloud_name,
+        api_key=api_key,
+        api_secret=api_secret,
         secure=True,
     )
 
@@ -197,10 +232,10 @@ def upload_video_to_cloudinary(
             "resource_type": res.get("resource_type", "video"),
         }
     except Exception as exc:
-        logger.error(f"Cloudinary upload failed: {exc}", exc_info=False)
+        logger.error("Cloudinary video upload failed.")
         raise HTTPException(
             status_code=502,
-            detail=f"Video upload to Cloudinary failed: {str(exc)}",
+            detail="Video upload to Cloudinary failed. Check Cloudinary connectivity and configuration, then retry.",
         ) from exc
 
 
@@ -247,5 +282,5 @@ def delete_cloudinary_video(public_id: str, is_authenticated: bool = True) -> bo
         res = cloudinary.uploader.destroy(public_id, **kwargs)
         return res.get("result") == "ok"
     except Exception as exc:
-        logger.warning(f"Failed to delete Cloudinary asset {public_id}: {exc}")
+        logger.warning("Failed to delete Cloudinary asset during rollback.")
         return False

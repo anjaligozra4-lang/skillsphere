@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import shutil
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 import fitz
 import pytesseract
@@ -47,6 +48,7 @@ from app.matching_workflow import (
     run_application_matching_and_shortlisting,
 )
 from app.notification_service import (
+    record_candidate_notification,
     send_application_notification,
     serialize_email_notification,
 )
@@ -138,6 +140,7 @@ class LogoutRequest(BaseModel):
 
 
 class CandidateRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=150)
     contact_email: EmailStr | None = None
     phone: str | None = None
     headline: str | None = None
@@ -148,6 +151,19 @@ class CandidateRequest(BaseModel):
     location: str | None = None
     summary: str | None = None
     skills: list[str] = Field(default_factory=list)
+    languages: list[str] = Field(default_factory=list)
+    linkedin_url: str | None = Field(default=None, max_length=500)
+    portfolio_url: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_social_urls(self):
+        for field in ("linkedin_url", "portfolio_url"):
+            value = getattr(self, field)
+            if value:
+                parsed = urlsplit(value.strip())
+                if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                    raise ValueError(f"{field.replace('_', ' ').title()} must be an http or https URL")
+        return self
 
 
 class JobRequest(BaseModel):
@@ -180,11 +196,26 @@ class ResumeReviewRequest(BaseModel):
     full_name: str | None = Field(default=None, max_length=150)
     email: EmailStr | None = None
     phone: str | None = Field(default=None, max_length=30)
+    location: str | None = Field(default=None, max_length=150)
+    summary: str | None = None
     education: str | None = None
     experience: str | None = None
     projects: str | None = None
     certifications: str | None = None
     skills: list[str] = Field(default_factory=list)
+    languages: list[str] = Field(default_factory=list)
+    linkedin_url: str | None = Field(default=None, max_length=500)
+    portfolio_url: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_social_urls(self):
+        for field in ("linkedin_url", "portfolio_url"):
+            value = getattr(self, field)
+            if value:
+                parsed = urlsplit(value.strip())
+                if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                    raise ValueError(f"{field.replace('_', ' ').title()} must be an http or https URL")
+        return self
 
 
 class ResumeAnalysisRequest(BaseModel):
@@ -462,6 +493,11 @@ def candidate_profile(user=Depends(require_roles("candidate")), db: Session = De
         "location": sanitize_profile_text(candidate.location),
         "summary": sanitize_profile_text(candidate.summary),
         "skills": [item.skill.name for item in candidate.skills],
+        "languages": json.loads(candidate.languages) if candidate.languages else [],
+        "linkedin_url": candidate.linkedin_url,
+        "portfolio_url": candidate.portfolio_url,
+        "resume_sync_status": "synced" if candidate.resume_synced_at else "not_synced",
+        "last_resume_synced_at": isoformat_utc(candidate.resume_synced_at),
     }
 
 
@@ -519,10 +555,33 @@ def unsave_job(job_id: int, user=Depends(require_roles("candidate")), db: Sessio
 @candidate_router.put("/me")
 def update_candidate(payload: CandidateRequest, user=Depends(require_roles("candidate")), db: Session = Depends(get_db)):
     candidate = db.scalar(select(Candidate).where(Candidate.user_id == user.id))
+    if payload.full_name is not None:
+        clean_name = sanitize_profile_text(payload.full_name)
+        if not clean_name or len(clean_name) < 2:
+            raise HTTPException(422, "Full name must contain at least two valid characters")
+        user.full_name = clean_name
     candidate.contact_email = sanitize_contact_email(str(payload.contact_email) if payload.contact_email else None)
     for field in ("phone", "headline", "education", "experience", "projects", "certifications", "location", "summary"):
         setattr(candidate, field, sanitize_profile_text(getattr(payload, field)))
     replace_candidate_skills(db, candidate, payload.skills)
+    normalized_languages = []
+    seen_languages = set()
+    for language in payload.languages:
+        clean = sanitize_profile_text(language)
+        key = clean.casefold() if clean else ""
+        if clean and key not in seen_languages:
+            normalized_languages.append(clean)
+            seen_languages.add(key)
+    candidate.languages = json.dumps(normalized_languages)
+    for field in ("linkedin_url", "portfolio_url"):
+        value = getattr(payload, field)
+        if value:
+            value = value.strip()
+            parsed = urlsplit(value)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise HTTPException(422, f"{field.replace('_', ' ').title()} must be an http or https URL.")
+        setattr(candidate, field, value or None)
+    candidate.last_resume_sync_hash = None
     db.commit()
     return {"message": "Profile updated"}
 
@@ -934,6 +993,18 @@ def apply_job(job_id: int, resume_id: int | None = None, user=Depends(require_ro
             commit=True,
         )
 
+    company_name = job.company.name if job.company else "the company"
+    record_candidate_notification(
+        db,
+        candidate_id=candidate.id,
+        application_id=application.id,
+        title="Application Submitted",
+        message=f"You successfully submitted your application for {job.title} at {company_name}.",
+        notification_type="status_change",
+        link=f"/jobs/{job.id}",
+        commit=True,
+    )
+
     return {
         "id": application.id,
         "status": application.status,
@@ -956,7 +1027,11 @@ def my_applications(user=Depends(require_roles("candidate")), db: Session = Depe
     result = []
     for item in applications:
         resume = db.get(Resume, item.resume_id) if item.resume_id else None
-        assignment = item.assessment_assignments[0] if item.assessment_assignments else None
+        assignment = (
+            sorted(item.assessment_assignments, key=lambda a: a.id, reverse=True)[0]
+            if item.assessment_assignments
+            else None
+        )
         if assignment is not None:
             refresh_assignment_lifecycle(db, assignment)
         res_obj = assignment.result if assignment else None
@@ -980,7 +1055,11 @@ def my_applications(user=Depends(require_roles("candidate")), db: Session = Depe
             "decision_reason": item.decision_reason,
             "decision_note": item.decision_note,
             "decided_at": isoformat_utc(item.decided_at),
+            "assessment_id": assignment.assessment_id if assignment else None,
             "assessment_title": assignment.assessment.title if assignment else None,
+            "assessment_type": getattr(assignment.assessment, "assessment_type", "mcq") if assignment and assignment.assessment else "mcq",
+            "assessment_total_questions": assignment.assessment.total_questions if assignment and assignment.assessment else None,
+            "assessment_duration_minutes": assignment.assessment.duration_minutes if assignment and assignment.assessment else None,
             "invitation_status": assignment.invitation_status if assignment else None,
             "invitation_expires_at": isoformat_utc(assignment.expires_at) if assignment else None,
             "assessment_status": assignment.test_status if assignment else None,
@@ -1082,11 +1161,16 @@ def _sanitize_extracted_data(data: dict) -> dict:
         "full_name": sanitize_profile_text(data.get("full_name")),
         "email": sanitize_contact_email(data.get("email")),
         "phone": sanitize_profile_text(data.get("phone")),
+        "location": sanitize_profile_text(data.get("location")),
+        "summary": sanitize_profile_text(data.get("summary")),
         "education": sanitize_profile_text(data.get("education")),
         "experience": sanitize_profile_text(data.get("experience")),
         "projects": sanitize_profile_text(data.get("projects")),
         "certifications": sanitize_profile_text(data.get("certifications")),
         "skills": data.get("skills") if isinstance(data.get("skills"), list) else [],
+        "languages": data.get("languages") if isinstance(data.get("languages"), list) else [],
+        "linkedin_url": sanitize_profile_text(data.get("linkedin_url")),
+        "portfolio_url": sanitize_profile_text(data.get("portfolio_url")),
     }
 
 
@@ -1481,6 +1565,34 @@ def _dispatch_status_notification(
     note: str | None,
     actor_user_id: int,
 ) -> EmailNotification | None:
+    stage_label = target_status.replace("_", " ").title()
+    title = (
+        "Congratulations! Application Selected"
+        if target_status in ("selected", "accepted", "hired")
+        else "Application Update"
+        if target_status == "rejected"
+        else f"Application Status: {stage_label}"
+    )
+    company_name = application.job.company.name if application.job and application.job.company else "the company"
+    job_title = application.job.title if application.job else "the position"
+    if target_status in ("selected", "accepted", "hired"):
+        msg = f"Congratulations! Your application for {job_title} at {company_name} has been selected."
+    elif target_status == "rejected":
+        msg = f"Update regarding your application for {job_title} at {company_name}: The hiring team has concluded review."
+    else:
+        msg = f"Your application for {job_title} at {company_name} is now {stage_label}."
+
+    record_candidate_notification(
+        db,
+        candidate_id=application.candidate_id,
+        application_id=application.id,
+        title=title,
+        message=msg,
+        notification_type="decision" if target_status in ("selected", "accepted", "hired", "rejected") else "status_change",
+        link=f"/jobs/{application.job_id}",
+        commit=False,
+    )
+
     notification_type = _DECISION_NOTIFICATION_TYPE.get(target_status)
     if not notification_type:
         return None
@@ -1578,6 +1690,35 @@ def _execute_recruiter_decision(
             actor_user_id=user.id,
             note=" ".join(history_parts),
         )
+
+        stage_label = target_status.replace("_", " ").title()
+        title = (
+            "Congratulations! Application Selected"
+            if target_status in ("selected", "accepted", "hired")
+            else "Application Update"
+            if target_status == "rejected"
+            else f"Application Status: {stage_label}"
+        )
+        company_name = application.job.company.name if application.job and application.job.company else "the company"
+        job_title = application.job.title if application.job else "the position"
+        if target_status in ("selected", "accepted", "hired"):
+            msg = f"Congratulations! Your application for {job_title} at {company_name} has been selected."
+        elif target_status == "rejected":
+            msg = f"Update regarding your application for {job_title} at {company_name}: The hiring team has concluded review."
+        else:
+            msg = f"Your application for {job_title} at {company_name} is now {stage_label}."
+
+        record_candidate_notification(
+            db,
+            candidate_id=application.candidate_id,
+            application_id=application.id,
+            title=title,
+            message=msg,
+            notification_type="decision" if target_status in ("selected", "accepted", "hired", "rejected") else "status_change",
+            link=f"/jobs/{application.job_id}",
+            commit=False,
+        )
+
         # Commit decision before sending email so SMTP failures never roll back decisions
         db.commit()
         db.refresh(application)
@@ -1674,6 +1815,35 @@ def update_application(
             actor_user_id=user.id,
             note=history_note,
         )
+
+        stage_label = target_status.replace("_", " ").title()
+        title = (
+            "Congratulations! Application Selected"
+            if target_status in ("selected", "accepted", "hired")
+            else "Application Update"
+            if target_status == "rejected"
+            else f"Application Status: {stage_label}"
+        )
+        company_name = application.job.company.name if application.job and application.job.company else "the company"
+        job_title = application.job.title if application.job else "the position"
+        if target_status in ("selected", "accepted", "hired"):
+            msg = f"Congratulations! Your application for {job_title} at {company_name} has been selected."
+        elif target_status == "rejected":
+            msg = f"Update regarding your application for {job_title} at {company_name}: The hiring team has concluded review."
+        else:
+            msg = f"Your application for {job_title} at {company_name} is now {stage_label}."
+
+        record_candidate_notification(
+            db,
+            candidate_id=application.candidate_id,
+            application_id=application.id,
+            title=title,
+            message=msg,
+            notification_type="decision" if target_status in ("selected", "accepted", "hired", "rejected") else "status_change",
+            link=f"/jobs/{application.job_id}",
+            commit=False,
+        )
+
         db.commit()
         db.refresh(application)
 
@@ -1706,6 +1876,8 @@ def update_application(
     }
 
 
+@recruiter_applicant_router.patch("/applications/{application_id}/status")
+@recruiter_applicant_router.put("/applications/{application_id}/status")
 @application_router.put("/{application_id}/status")
 def update_application_status(
     application_id: int,
@@ -1936,24 +2108,35 @@ def review_resume(
         "full_name": sanitize_profile_text(raw.get("full_name")),
         "email": sanitize_contact_email(raw.get("email")),
         "phone": sanitize_profile_text(raw.get("phone")),
+        "location": sanitize_profile_text(raw.get("location")),
+        "summary": sanitize_profile_text(raw.get("summary")),
         "education": sanitize_profile_text(raw.get("education")),
         "experience": sanitize_profile_text(raw.get("experience")),
         "projects": sanitize_profile_text(raw.get("projects")),
         "certifications": sanitize_profile_text(raw.get("certifications")),
         "skills": raw.get("skills", []),
+        "languages": raw.get("languages", []),
+        "linkedin_url": sanitize_profile_text(raw.get("linkedin_url")),
+        "portfolio_url": sanitize_profile_text(raw.get("portfolio_url")),
     }
     resume.extracted_data = json.dumps(corrected)
     resume.is_reviewed = True
     candidate = resume.candidate
     if corrected["full_name"]:
         candidate.user.full_name = corrected["full_name"]
-    candidate.contact_email = corrected["email"]
-    candidate.phone = corrected["phone"]
-    candidate.education = corrected["education"]
-    candidate.experience = corrected["experience"]
-    candidate.projects = corrected["projects"]
-    candidate.certifications = corrected["certifications"]
-    replace_candidate_skills(db, candidate, corrected["skills"])
+    if corrected["email"]:
+        candidate.contact_email = corrected["email"]
+    for field in ("phone", "location", "summary", "education", "experience", "projects", "certifications", "linkedin_url", "portfolio_url"):
+        if corrected[field]:
+            setattr(candidate, field, corrected[field])
+    if corrected["skills"]:
+        replace_candidate_skills(db, candidate, corrected["skills"])
+    if corrected["languages"]:
+        candidate.languages = json.dumps(list(dict.fromkeys(
+            clean for value in corrected["languages"]
+            if isinstance(value, str) and (clean := sanitize_profile_text(value))
+        )))
+    candidate.last_resume_sync_hash = None
     db.commit()
     return {"id": resume.id, "message": "Resume reviewed and profile updated"}
 

@@ -1,4 +1,5 @@
 from collections import defaultdict
+from datetime import datetime
 import json
 import logging
 
@@ -55,43 +56,26 @@ def send_assignment_invitation_email(
     db: Session,
     assignment: AssessmentAssignment,
     raw_token: str,
+    *,
+    is_reschedule: bool = False,
+    previous_expires_at: datetime | None = None,
+    triggered_by_user_id: int | None = None,
+    commit: bool = False,
 ) -> dict:
-    settings = get_settings()
-    assessment = assignment.assessment
-    candidate = assignment.candidate
-    job = assignment.job
-    test_link = f"{settings.frontend_base_url.rstrip('/')}/assessment/{raw_token}"
+    from app.notification_service import send_assessment_notification
 
-    try:
-        send_assessment_invitation_email(
-            to_email=assignment.recipient_email,
-            candidate_name=candidate.user.full_name,
-            job_title=job.title,
-            company_name=job.company.name,
-            assessment_title=assessment.title,
-            test_link=test_link,
-            expires_at=assignment.expires_at,
-            instructions=assessment.instructions,
-            duration_minutes=assessment.duration_minutes,
-            question_count=assessment.total_questions,
-        )
-        assignment.invitation_status = "sent"
-        assignment.sent_at = utc_now()
-        assignment.invitation_error = None
-        db.flush()
-        return {
-            "invitation_status": "sent",
-            "message": f"Invitation email sent to {assignment.recipient_email}.",
-        }
-    except (EmailConfigurationError, EmailDeliveryError) as exc:
-        assignment.invitation_status = "failed"
-        assignment.invitation_error = str(exc)
-        db.flush()
-        return {
-            "invitation_status": "failed",
-            "error": str(exc),
-            "message": str(exc),
-        }
+    notif_type = "assessment_rescheduled" if is_reschedule else "assessment_scheduled"
+    _notification, result_payload = send_assessment_notification(
+        db,
+        assignment,
+        notification_type=notif_type,
+        raw_token=raw_token,
+        previous_expires_at=previous_expires_at,
+        triggered_by_user_id=triggered_by_user_id,
+        deduplicate_sent=True,
+        commit=commit,
+    )
+    return result_payload
 
 
 def evaluate_assignment_submission(
@@ -161,8 +145,8 @@ def evaluate_assignment_submission(
     result_status = "Selected for next round" if is_passed else "Not qualified"
     result_message = PASS_MESSAGE if is_passed else FAIL_MESSAGE
 
-    assignment.test_status = "submitted"
-    assignment.submitted_at = now
+    assignment.test_status = "expired" if auto_submitted else "submitted"
+    assignment.submitted_at = None if auto_submitted else now
     assignment.submitted_automatically = auto_submitted
 
     result = AssessmentResult(

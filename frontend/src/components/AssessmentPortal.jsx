@@ -22,7 +22,7 @@ export default function AssessmentPortal() {
   const [answers, setAnswers] = useState({});
   const [currentIndex, setCurrentIndex] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(null);
-  const [phase, setPhase] = useState("loading"); // loading | verify | active | completed | error
+  const [phase, setPhase] = useState("loading"); // loading | verify | active | completed | expired | error
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [saveNotice, setSaveNotice] = useState("");
@@ -53,6 +53,8 @@ export default function AssessmentPortal() {
   const multipleFacesAlertedRef = useRef(false);
   const fullscreenWasActiveRef = useRef(false);
   const autoSubmitFiredRef = useRef(false);
+  const deadlineTimestampRef = useRef(null);
+  const submitAssessmentRef = useRef(null);
   const answersRef = useRef(answers);
   answersRef.current = answers;
   const phaseRef = useRef(phase);
@@ -304,7 +306,9 @@ export default function AssessmentPortal() {
       });
       setQuestions(data.questions || []);
       setAnswers(initialAnswers);
-      setRemainingSeconds(data.remaining_seconds ?? data.duration_minutes * 60);
+      const totalSec = data.remaining_seconds ?? data.duration_minutes * 60;
+      setRemainingSeconds(totalSec);
+      deadlineTimestampRef.current = Date.now() + totalSec * 1000;
       setCurrentIndex(0);
       autoSubmitFiredRef.current = false;
       setPhase("active");
@@ -580,6 +584,24 @@ const response = await api.post(`/api/assessments/${inviteToken}/submit`, {
         answers: answersRef.current,
         auto_submitted: autoSubmitted,
       });
+      if (autoSubmitted) {
+        setError("Time expired. Your saved answers were evaluated, but this assessment was not submitted.");
+        setPhase("expired");
+        try {
+          localStorage.removeItem(`skillsphere_answers_${inviteToken}`);
+        } catch {
+          // ignore
+        }
+        if (detectorRef.current) {
+          detectorRef.current.close();
+          detectorRef.current = null;
+        }
+        stopCamera();
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+        return;
+      }
       setResult(response.data);
       setPhase("completed");
       try {
@@ -604,23 +626,27 @@ const response = await api.post(`/api/assessments/${inviteToken}/submit`, {
     }
   }, [inviteToken, questions.length, stopCamera, stopRecordingAndUpload]);
 
+  submitAssessmentRef.current = submitAssessment;
+
   useEffect(() => {
-    if (phase !== "active" || remainingSeconds == null) return undefined;
-    const interval = window.setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev == null) return null;
-        if (prev <= 1) {
-          if (!autoSubmitFiredRef.current) {
-            autoSubmitFiredRef.current = true;
-            submitAssessment(true);
-          }
-          return 0;
+    if (phase !== "active") return undefined;
+
+    const tick = () => {
+      if (deadlineTimestampRef.current == null) return;
+      const left = Math.max(0, Math.round((deadlineTimestampRef.current - Date.now()) / 1000));
+      setRemainingSeconds(left);
+      if (left <= 0) {
+        if (!autoSubmitFiredRef.current) {
+          autoSubmitFiredRef.current = true;
+          submitAssessmentRef.current?.(true);
         }
-        return prev - 1;
-      });
-    }, 1000);
+      }
+    };
+
+    tick();
+    const interval = window.setInterval(tick, 1000);
     return () => window.clearInterval(interval);
-  }, [phase, remainingSeconds, submitAssessment]);
+  }, [phase]);
 
   const handleSelectOption = async (questionId, optionIndex) => {
     setAnswers((prev) => {
@@ -727,7 +753,7 @@ const response = await api.post(`/api/assessments/${inviteToken}/submit`, {
               borderRadius: "12px",
               background: "#111",
               marginTop: "12px",
-              border: "2px solid var(--accent, #3b82f6)",
+              border: "2px solid var(--primary, #e11d48)",
             }}
           />
 
@@ -1009,6 +1035,17 @@ const response = await api.post(`/api/assessments/${inviteToken}/submit`, {
           <p className="success-banner" role="status">
             <strong>{result.message}</strong>
           </p>
+          <div className="card-actions" style={{ marginTop: "20px" }}>
+            <Link className="button" to="/candidate">Back to Candidate Dashboard</Link>
+          </div>
+        </section>
+      )}
+
+      {phase === "expired" && (
+        <section className="panel assessment-result-card">
+          <span className="eyebrow">Time Expired</span>
+          <h1>Assessment Not Submitted</h1>
+          <p role="status">{error}</p>
           <div className="card-actions" style={{ marginTop: "20px" }}>
             <Link className="button" to="/candidate">Back to Candidate Dashboard</Link>
           </div>

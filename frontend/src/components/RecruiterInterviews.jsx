@@ -14,6 +14,7 @@ export default function RecruiterInterviews({
   jobs = [],
   refreshSignal = 0,
   onOpenInterviewAction,
+  onOpenScorecard,
   onNotificationsUpdated,
   onFeedback,
 }) {
@@ -169,7 +170,9 @@ export default function RecruiterInterviews({
 
         <div className="applicant-counts-bar" style={{ marginBottom: "14px" }}>
           <span>Scheduled: <strong>{countsByStatus.scheduled || 0}</strong></span>
+          <span>In Progress: <strong>{countsByStatus.in_progress || 0}</strong></span>
           <span>Rescheduled: <strong>{countsByStatus.rescheduled || 0}</strong></span>
+          <span>Feedback Pending: <strong>{countsByStatus.feedback_pending || 0}</strong></span>
           <span>Completed: <strong>{countsByStatus.completed || 0}</strong></span>
           <span>Cancelled: <strong>{countsByStatus.cancelled || 0}</strong></span>
           <span>No Show: <strong>{countsByStatus.no_show || 0}</strong></span>
@@ -192,7 +195,9 @@ export default function RecruiterInterviews({
           <select aria-label="Filter interviews by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">All interview statuses</option>
             <option value="scheduled">Scheduled</option>
+            <option value="in_progress">In Progress</option>
             <option value="rescheduled">Rescheduled</option>
+            <option value="feedback_pending">Feedback Pending</option>
             <option value="completed">Completed</option>
             <option value="cancelled">Cancelled</option>
             <option value="no_show">No Show</option>
@@ -374,12 +379,12 @@ export default function RecruiterInterviews({
                       <Link
                         to={`/live-interview/${interview.id}`}
                         className="button button-small"
-                        style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "#2563eb", color: "#fff", textDecoration: "none", fontWeight: "600" }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
                       >
                         🎥 Enter Live Room
                       </Link>
                     )}
-                    {interview.status === "completed" && (
+                    {interview.has_completed_recording && (
                       <button
                         type="button"
                         className="button button-secondary button-small"
@@ -405,6 +410,15 @@ export default function RecruiterInterviews({
                         onClick={() => onOpenInterviewAction?.("feedback", interview)}
                       >
                         {interview.feedback || interview.recommendation ? "Update Feedback" : "Feedback & Outcome"}
+                      </button>
+                    )}
+                    {onOpenScorecard && interview.status !== "cancelled" && (
+                      <button
+                        type="button"
+                        className="button button-secondary button-small"
+                        onClick={() => onOpenScorecard(interview)}
+                      >
+                        📋 Structured Scorecard
                       </button>
                     )}
                     {canRescheduleOrCancel && (
@@ -459,6 +473,8 @@ export default function RecruiterInterviews({
             <option value="interview_scheduled">Interview Scheduled</option>
             <option value="interview_rescheduled">Interview Rescheduled</option>
             <option value="interview_cancelled">Interview Cancelled</option>
+            <option value="assessment_scheduled">Assessment Scheduled</option>
+            <option value="assessment_rescheduled">Assessment Rescheduled</option>
           </select>
           <button type="submit" className="button button-small">Filter</button>
           <button

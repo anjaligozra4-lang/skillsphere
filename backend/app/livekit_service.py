@@ -9,11 +9,13 @@ Handles:
 """
 import asyncio
 from datetime import datetime, timezone
+import ipaddress
 import logging
 import os
 from pathlib import Path
 import secrets
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from livekit.api import (
@@ -21,6 +23,7 @@ from livekit.api import (
     EncodedFileOutput,
     EncodedFileType,
     LiveKitAPI,
+    ListParticipantsRequest,
     RoomCompositeEgressRequest,
     StopEgressRequest,
     TokenVerifier,
@@ -61,6 +64,64 @@ def _ensure_staging_dir() -> Path:
 
 def _get_livekit_credentials() -> tuple[str, str, str]:
     settings = get_settings()
+    if settings.app_env.strip().lower() == "qa":
+        url = settings.qa_livekit_url.strip()
+        api_key = settings.qa_livekit_api_key.strip()
+        api_secret = settings.qa_livekit_api_secret.strip()
+        error = (
+            "QA LiveKit is not configured. Set QA_LIVEKIT_URL, "
+            "QA_LIVEKIT_API_KEY, and QA_LIVEKIT_API_SECRET."
+        )
+        if not url or not api_key or not api_secret:
+            raise HTTPException(status_code=503, detail=error)
+
+        try:
+            parsed = urlsplit(url)
+            hostname = parsed.hostname
+            _ = parsed.port
+        except ValueError:
+            raise HTTPException(status_code=503, detail=error) from None
+        if (
+            parsed.scheme.lower() not in {"http", "https", "ws", "wss"}
+            or not hostname
+            or parsed.username
+            or parsed.password
+            or parsed.fragment
+        ):
+            raise HTTPException(status_code=503, detail=error)
+
+        production_url = (settings.livekit_url or "").strip()
+        try:
+            production_host = urlsplit(production_url).hostname if production_url else None
+        except ValueError:
+            production_host = None
+        is_production_host_loopback = production_host == "localhost"
+        if production_host:
+            try:
+                is_production_host_loopback = ipaddress.ip_address(production_host).is_loopback
+            except ValueError:
+                pass
+        if (
+            production_host
+            and not is_production_host_loopback
+            and hostname.strip("[]").lower() == production_host.strip("[]").lower()
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="QA LiveKit URL must be isolated from the configured production endpoint.",
+            )
+
+        production_key = (settings.livekit_api_key or "").strip()
+        production_secret = (settings.livekit_api_secret or "").strip()
+        if (production_key and api_key == production_key) or (
+            production_secret and api_secret == production_secret
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="QA LiveKit credentials must be isolated from the configured production credentials.",
+            )
+        return url, api_key, api_secret
+
     url = settings.livekit_url or "http://127.0.0.1:7880"
     api_key = settings.livekit_api_key.strip()
     api_secret = settings.livekit_api_secret.strip()
@@ -70,6 +131,11 @@ def _get_livekit_credentials() -> tuple[str, str, str]:
             detail="LiveKit is not configured. Set LIVEKIT_API_KEY and LIVEKIT_API_SECRET.",
         )
     return url, api_key, api_secret
+
+
+def get_livekit_url() -> str:
+    """Return the validated active LiveKit endpoint without exposing credentials."""
+    return _get_livekit_credentials()[0]
 
 
 def generate_livekit_access_token(
@@ -208,6 +274,42 @@ async def stop_egress_recording_async(egress_id: str) -> None:
         await client.aclose()
 
 
+async def _room_has_candidate_and_interviewer(room_name: str) -> bool:
+    """Check LiveKit itself before starting Egress; timestamps alone are not proof of connection."""
+    url, api_key, api_secret = _get_livekit_credentials()
+    client = LiveKitAPI(url=url, api_key=api_key, api_secret=api_secret)
+    try:
+        response = await client.room.list_participants(ListParticipantsRequest(room=room_name))
+        identities = [participant.identity for participant in response.participants]
+        has_candidate = any(identity.startswith("candidate_") for identity in identities)
+        has_interviewer = any(
+            identity.startswith(("recruiter_", "admin_")) for identity in identities
+        )
+        return has_candidate and has_interviewer
+    finally:
+        await client.aclose()
+
+
+def livekit_room_has_candidate_and_interviewer(room_name: str) -> bool:
+    """Synchronously verifies both interview roles are actually connected to the LiveKit room."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            return asyncio.run(_room_has_candidate_and_interviewer(room_name))
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Could not verify LiveKit room participants. Confirm LiveKit is reachable, then retry.",
+            ) from exc
+    raise HTTPException(
+        status_code=503,
+        detail="LiveKit participant verification is unavailable in this request context.",
+    )
+
+
 def stop_livekit_recording(
     db: Session,
     interview: Interview,
@@ -226,11 +328,18 @@ def stop_livekit_recording(
 
     if recording.egress_id:
         try:
-            loop = asyncio.get_event_loop()
-            if not loop.is_running():
-                loop.run_until_complete(stop_egress_recording_async(recording.egress_id))
-        except Exception as exc:
-            logger.warning(f"Error stopping egress: {exc}")
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                asyncio.run(stop_egress_recording_async(recording.egress_id))
+            else:
+                raise RuntimeError("LiveKit Egress stop must run outside an active event loop.")
+        except Exception:
+            logger.warning("Error stopping LiveKit Egress for interview recording.")
+            raise HTTPException(
+                status_code=503,
+                detail="LiveKit could not stop the interview recording. The interview remains active; retry ending it.",
+            )
 
     return recording
 
@@ -312,15 +421,14 @@ def transfer_recording_to_cloudinary(
     except Exception as exc:
         db.rollback()
         recording.upload_status = "failed"
-        recording.error_message = str(exc)
+        recording.error_message = "Cloudinary upload failed. Check Cloudinary connectivity and configuration, then retry."
         try:
             db.commit()
         except Exception:
             pass
         logger.error(
-            f"Failed to transfer interview recording {recording.id} to Cloudinary: {exc}. "
-            "Temporary file retained for retry.",
-            exc_info=False,
+            "Failed to transfer interview recording %s to Cloudinary; temporary file retained for retry.",
+            recording.id,
         )
         return recording
 

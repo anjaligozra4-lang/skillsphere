@@ -1116,6 +1116,84 @@ describe("SkillSphere application shell", () => {
     expect(screen.queryByText(/SECRET_FEEDBACK_TEXT/)).not.toBeInTheDocument();
   });
 
+  it("renders candidate dashboard My Assessments section with assigned assessment details and start button", async () => {
+    localStorage.setItem("skillsphere_token", "cand-token");
+    localStorage.setItem("skillsphere_role", "candidate");
+    localStorage.setItem("skillsphere_name", "Asha Candidate");
+    localStorage.setItem("skillsphere_user_id", "3");
+
+    api.get.mockImplementation((path) => {
+      if (path === "/api/candidates/me") {
+        return Promise.resolve({ data: { full_name: "Asha Candidate", skills: ["Python"] } });
+      }
+      if (path === "/api/applications/me") {
+        return Promise.resolve({
+          data: [
+            {
+              id: 71,
+              job_id: 5,
+              job: "aiml",
+              company: "TechCo",
+              created_at: "2026-11-10T10:00:00Z",
+              status: "shortlisted",
+              invitation_status: "sent",
+              assessment_title: "Python Skills Assessment",
+              assessment_status: "assigned",
+              assessment_token: "test-launch-token-xyz",
+            },
+          ],
+        });
+      }
+      if (path === "/api/assessments/my") {
+        return Promise.resolve({
+          data: [
+            {
+              assignment_id: 501,
+              id: 501,
+              assessment_id: 42,
+              assessment_title: "Python Skills Assessment",
+              job_id: 5,
+              job_title: "aiml",
+              company_name: "TechCo",
+              total_questions: 13,
+              total_marks: 13,
+              duration_minutes: 30,
+              passing_marks: 7,
+              assigned_at: "2026-11-20T10:00:00Z",
+              expires_at: "2026-11-25T10:00:00Z",
+              test_status: "assigned",
+              launch_token: "test-launch-token-xyz",
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/candidate"]}>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    // Verify My Assessments panel and details
+    expect(await screen.findByRole("heading", { name: "My Assessments" })).toBeInTheDocument();
+    expect(screen.getAllByText("Python Skills Assessment").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole("link", { name: "aiml" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/at TechCo/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("13 questions (13 marks total)")).toBeInTheDocument();
+    expect(screen.getByText("30 minutes")).toBeInTheDocument();
+    expect(screen.getByText("Score strictly greater than 7 marks")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Start Assessment →" }).length).toBeGreaterThanOrEqual(1);
+
+    // Verify sidebar contains My Assessments link
+    const sidebar = document.querySelector(".workspace-sidebar");
+    expect(sidebar).toBeTruthy();
+    expect(within(sidebar).getByRole("link", { name: /My Assessments/i })).toHaveAttribute("href", "#candidate-assessments");
+  });
+
   it("renders read-only admin interviews oversight and notification audit logs without write controls", async () => {
     localStorage.setItem("skillsphere_token", "admin-token");
     localStorage.setItem("skillsphere_role", "admin");
@@ -1279,6 +1357,469 @@ describe("SkillSphere application shell", () => {
 
     const postJobSubmit = screen.getByRole("button", { name: "Submit for Approval" });
     expect(postJobSubmit).toBeDisabled();
+  });
+
+  describe("Candidate AI Chatbot Copilot", () => {
+    beforeEach(() => {
+      localStorage.setItem("skillsphere_token", "candidate-token");
+      localStorage.setItem("skillsphere_role", "candidate");
+      localStorage.setItem("skillsphere_name", "Asha Candidate");
+      localStorage.setItem("skillsphere_user_id", "42");
+
+      api.get.mockImplementation((path) => {
+        if (path === "/api/jobs") {
+          return Promise.resolve({ data: { items: [], total: 0, page: 1, pages: 0 } });
+        }
+        if (path === "/api/candidates/me") {
+          return Promise.resolve({ data: { full_name: "Asha Candidate", skills: ["Python"] } });
+        }
+        if (path === "/api/resumes/me") {
+          return Promise.resolve({ data: [] });
+        }
+        if (path === "/api/applications/me") {
+          return Promise.resolve({ data: [] });
+        }
+        if (path === "/api/interviews/candidate/me") {
+          return Promise.resolve({ data: [] });
+        }
+        if (path === "/api/jobs/saved") {
+          return Promise.resolve({ data: [] });
+        }
+        if (path === "/api/candidate/notifications") {
+          return Promise.resolve({
+            data: {
+              unread_count: 2,
+              items: [
+                {
+                  id: 101,
+                  title: "Assessment Assigned",
+                  message: "You have been assigned the Python Core assessment.",
+                  notification_type: "assessment_assigned",
+                  is_read: false,
+                  created_at: "2026-11-19T10:00:00Z",
+                },
+                {
+                  id: 102,
+                  title: "Interview Scheduled",
+                  message: "Round 1 interview scheduled with TechCo.",
+                  notification_type: "interview_scheduled",
+                  is_read: false,
+                  created_at: "2026-11-19T12:00:00Z",
+                },
+              ],
+            },
+          });
+        }
+        if (path === "/api/candidate/chat/history") {
+          return Promise.resolve({
+            data: [
+              {
+                id: 1,
+                role: "assistant",
+                content: "Hello Asha! How can I assist you with your applications today?",
+                created_at: "2026-11-19T09:00:00Z",
+              },
+            ],
+          });
+        }
+        if (path === "/api/candidate/applications/tracking") {
+          return Promise.resolve({
+            data: [
+              {
+                id: 71,
+                job_title: "Python Developer",
+                company_name: "TechCo",
+                current_stage: "Assessment",
+                current_stage_key: "assessment",
+                raw_status: "shortlisted",
+                applied_date: "Nov 10",
+                match_score: 92,
+                timeline: [
+                  { key: "applied", label: "Applied", status: "completed", detail: "Nov 10" },
+                  { key: "under_review", label: "Under Review", status: "completed", detail: "Profile shortlisted" },
+                  { key: "assessment", label: "Skill Assessment", status: "current", detail: "Python Core" },
+                  { key: "interview", label: "Interviews", status: "pending", detail: null },
+                  { key: "final_decision", label: "Final Decision", status: "pending", detail: null },
+                ],
+                assessment: {
+                  title: "Python Core",
+                  status: "assigned",
+                  score: null,
+                  total_marks: 100,
+                  percentage: null,
+                  is_passed: null,
+                },
+                interviews: [],
+                decision: null,
+              },
+            ],
+          });
+        }
+        return Promise.resolve({ data: {} });
+      });
+
+      api.post.mockImplementation((path, body) => {
+        if (path === "/api/chat") {
+          return Promise.resolve({
+            data: {
+              reply: localStorage.getItem("skillsphere_role") === "admin"
+                ? `AI response for: ${body.message}`
+                : "You currently have 1 application for Python Developer at TechCo in the Skill Assessment stage.",
+              timestamp: "2026-11-19T10:05:00Z",
+            },
+          });
+        }
+        if (path === "/api/candidate/notifications/mark-all-read") {
+          return Promise.resolve({ data: { success: true, count: 2 } });
+        }
+        if (path.startsWith("/api/candidate/notifications/") && path.endsWith("/read")) {
+          return Promise.resolve({ data: { success: true } });
+        }
+        return Promise.resolve({ data: {} });
+      });
+    });
+
+    it("renders floating chatbot closed by default with unread badge count", async () => {
+      render(
+        <MemoryRouter initialEntries={["/candidate"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      const fabButton = await screen.findByRole("button", { name: /toggle ai career assistant/i });
+      expect(fabButton).toBeInTheDocument();
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.queryByText("SkillSphere Copilot")).not.toBeInTheDocument();
+
+      const badge = await screen.findByLabelText(/2 unread notifications/i);
+      expect(badge).toBeInTheDocument();
+      expect(badge).toHaveTextContent("2");
+    });
+
+    it("keeps one role-aware chatbot available outside candidate routes without candidate data calls", async () => {
+      localStorage.setItem("skillsphere_token", "admin-token");
+      localStorage.setItem("skillsphere_role", "admin");
+      localStorage.setItem("skillsphere_name", "Asha Admin");
+
+      render(
+        <MemoryRouter initialEntries={["/jobs"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      const fabButton = await screen.findByRole("button", { name: /toggle ai career assistant/i });
+      expect(fabButton).toBeInTheDocument();
+      expect(screen.getAllByLabelText("SkillSphere AI Assistant")).toHaveLength(1);
+      fireEvent.click(fabButton);
+
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(/help you navigate SkillSphere administration/i)).toBeInTheDocument();
+      expect(within(dialog).queryByRole("button", { name: /^my applications/i })).not.toBeInTheDocument();
+      expect(within(dialog).queryByRole("button", { name: /^alerts/i })).not.toBeInTheDocument();
+      expect(api.get).not.toHaveBeenCalledWith("/api/candidate/notifications");
+      expect(api.get).not.toHaveBeenCalledWith("/api/candidate/chat/history");
+
+      fireEvent.change(within(dialog).getByPlaceholderText(/ask copilot/i), { target: { value: "Help me" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: /send message/i }));
+      await screen.findByText("Help me");
+      expect(await within(dialog).findByText("AI response for: Help me")).toBeInTheDocument();
+      expect(api.post).not.toHaveBeenCalledWith("/api/candidate/chat", expect.anything());
+      expect(api.post).toHaveBeenCalledWith("/api/chat", expect.objectContaining({
+        message: "Help me",
+        conversation_id: expect.any(String),
+        history: expect.any(Array),
+      }));
+    });
+
+    it("opens chatbot panel when FAB is clicked and displays AI chat by default", async () => {
+      render(
+        <MemoryRouter initialEntries={["/candidate"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      const fabButton = await screen.findByRole("button", { name: /toggle ai career assistant/i });
+      fireEvent.click(fabButton);
+
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toBeInTheDocument();
+      expect(within(dialog).getByText("SkillSphere Copilot")).toBeInTheDocument();
+
+      expect(
+        await within(dialog).findByText(/Hello Asha! How can I assist you with your applications today\?/i)
+      ).toBeInTheDocument();
+
+      expect(within(dialog).getByRole("button", { name: /^ai chat$/i })).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: /^my applications/i })).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: /^alerts/i })).toBeInTheDocument();
+    });
+
+    it("sends candidate message and displays assistant response", async () => {
+      render(
+        <MemoryRouter initialEntries={["/candidate"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      const fabButton = await screen.findByRole("button", { name: /toggle ai career assistant/i });
+      fireEvent.click(fabButton);
+
+      const dialog = await screen.findByRole("dialog");
+      const input = within(dialog).getByPlaceholderText(/ask copilot/i);
+      const sendButton = within(dialog).getByRole("button", { name: /send message/i });
+
+      fireEvent.change(input, { target: { value: "What is my application status?" } });
+      fireEvent.click(sendButton);
+
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith("/api/chat", expect.objectContaining({
+          message: "What is my application status?",
+          conversation_id: expect.any(String),
+          history: expect.any(Array),
+        }));
+      });
+
+      expect(
+        await within(dialog).findByText(
+          /You currently have 1 application for Python Developer at TechCo in the Skill Assessment stage\./i
+        )
+      ).toBeInTheDocument();
+    });
+
+    it("shows a compact, friendly rate-limit message when Gemini returns HTTP 429", async () => {
+      api.post.mockRejectedValueOnce({
+        response: {
+          status: 502,
+          data: { detail: "Gemini API request failed (HTTP 429)." },
+        },
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/candidate"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(await screen.findByRole("button", { name: /toggle ai career assistant/i }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByPlaceholderText(/ask copilot/i), {
+        target: { value: "How do I find jobs?" },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: /send message/i }));
+
+      const alert = await within(dialog).findByRole("alert");
+      expect(alert).toHaveTextContent(/AI is temporarily unavailable due to high demand\. Please try again shortly\./i);
+      expect(alert).not.toHaveTextContent(/Gemini/i);
+      expect(alert).not.toHaveTextContent(/HTTP 429/i);
+      expect(within(alert).getByRole("button", { name: /retry/i })).toBeInTheDocument();
+      const input = within(dialog).getByPlaceholderText(/ask copilot/i);
+      expect(input).toHaveValue("How do I find jobs?");
+
+      fireEvent.click(within(alert).getByRole("button", { name: /retry/i }));
+      await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+      expect(api.post).toHaveBeenLastCalledWith("/api/chat", expect.objectContaining({
+        message: "How do I find jobs?",
+      }));
+      expect(await within(dialog).findByText(/You currently have 1 application/i)).toBeInTheDocument();
+    });
+
+    it("handles direct HTTP 429 status by displaying friendly message, restoring input, and resending on Retry", async () => {
+      api.post.mockRejectedValueOnce({
+        response: {
+          status: 429,
+          data: { detail: "Rate limit reached" },
+        },
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/candidate"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(await screen.findByRole("button", { name: /toggle ai career assistant/i }));
+      const dialog = await screen.findByRole("dialog");
+      const input = within(dialog).getByPlaceholderText(/ask copilot/i);
+      fireEvent.change(input, {
+        target: { value: "Tell me about my next interview" },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: /send message/i }));
+
+      // 1. HTTP 429 displays a user-friendly message
+      const alert = await within(dialog).findByRole("alert");
+      expect(alert).toHaveTextContent(/AI is temporarily unavailable due to high demand\. Please try again shortly\./i);
+      expect(alert).not.toHaveTextContent(/Rate limit reached/i);
+      expect(within(alert).getByRole("button", { name: /retry/i })).toBeInTheDocument();
+
+      // 2. The failed original message is restored into the input
+      expect(input).toHaveValue("Tell me about my next interview");
+
+      // 3. Clicking Retry resends the exact same failed message
+      fireEvent.click(within(alert).getByRole("button", { name: /retry/i }));
+      await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+      expect(api.post).toHaveBeenLastCalledWith("/api/chat", expect.objectContaining({
+        message: "Tell me about my next interview",
+      }));
+      expect(await within(dialog).findByText(/You currently have 1 application/i)).toBeInTheDocument();
+    });
+
+    it("supports multiline questions, sends on Enter, adds newline on Shift+Enter", async () => {
+      render(
+        <MemoryRouter initialEntries={["/candidate"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(await screen.findByRole("button", { name: /toggle ai career assistant/i }));
+      const dialog = await screen.findByRole("dialog");
+      const input = within(dialog).getByPlaceholderText(/ask copilot/i);
+
+      // Typing multiline question
+      fireEvent.change(input, { target: { value: "Line 1\nLine 2" } });
+      expect(input).toHaveValue("Line 1\nLine 2");
+
+      // Shift+Enter should NOT send message
+      fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+      expect(api.post).not.toHaveBeenCalledWith("/api/chat", expect.anything());
+
+      // Plain Enter should submit
+      fireEvent.keyDown(input, { key: "Enter", shiftKey: false });
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith("/api/chat", expect.objectContaining({
+          message: "Line 1\nLine 2",
+        }));
+      });
+    });
+
+    it("switches to My Applications tab and renders 5-stage recruitment progress timeline", async () => {
+      render(
+        <MemoryRouter initialEntries={["/candidate"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      const fabButton = await screen.findByRole("button", { name: /toggle ai career assistant/i });
+      fireEvent.click(fabButton);
+
+      const dialog = await screen.findByRole("dialog");
+      const appsTab = within(dialog).getByRole("button", { name: /^my applications/i });
+      fireEvent.click(appsTab);
+
+      expect(await within(dialog).findByText("Python Developer")).toBeInTheDocument();
+      expect(within(dialog).getByText("TechCo")).toBeInTheDocument();
+      expect(within(dialog).getByText("Assessment")).toBeInTheDocument();
+
+      expect(within(dialog).getByText("Applied")).toBeInTheDocument();
+      expect(within(dialog).getByText("Under Review")).toBeInTheDocument();
+      expect(within(dialog).getByText("Skill Assessment")).toBeInTheDocument();
+      expect(within(dialog).getByText("Interviews")).toBeInTheDocument();
+      expect(within(dialog).getByText("Final Decision")).toBeInTheDocument();
+    });
+
+    it("switches to Alerts tab and allows marking all notifications as read", async () => {
+      render(
+        <MemoryRouter initialEntries={["/candidate"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      const fabButton = await screen.findByRole("button", { name: /toggle ai career assistant/i });
+      fireEvent.click(fabButton);
+
+      const dialog = await screen.findByRole("dialog");
+      const alertsTab = within(dialog).getByRole("button", { name: /^alerts/i });
+      fireEvent.click(alertsTab);
+
+      expect(await within(dialog).findByText("Assessment Assigned")).toBeInTheDocument();
+      expect(within(dialog).getByText("Interview Scheduled")).toBeInTheDocument();
+
+      const markAllReadBtn = within(dialog).getByRole("button", { name: /mark all read/i });
+      fireEvent.click(markAllReadBtn);
+
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith("/api/candidate/notifications/mark-all-read");
+      });
+    });
+
+    it("renders candidate sidebar with all navigation links accessible and properly targeted", async () => {
+      render(
+        <MemoryRouter initialEntries={["/candidate"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      // Verify the workspace sidebar renders
+      const sidebar = document.querySelector(".workspace-sidebar");
+      expect(sidebar).toBeTruthy();
+
+      // Verify identity header inside sidebar
+      expect(within(sidebar).getByText("Asha Candidate")).toBeInTheDocument();
+      expect(within(sidebar).getByText("Candidate")).toBeInTheDocument();
+
+      // Verify all candidate navigation options are present and accessible
+      expect(within(sidebar).getByRole("link", { name: /^dashboard$/i })).toHaveAttribute("href", "#candidate-dashboard");
+      expect(within(sidebar).getByRole("link", { name: /^find jobs$/i })).toHaveAttribute("href", "/jobs");
+      expect(within(sidebar).getByRole("link", { name: /^saved jobs$/i })).toHaveAttribute("href", "#candidate-saved-jobs");
+      expect(within(sidebar).getByRole("link", { name: /^applications$/i })).toHaveAttribute("href", "#candidate-applications");
+      expect(within(sidebar).getByRole("link", { name: /^interviews/i })).toHaveAttribute("href", "#candidate-interviews");
+      expect(within(sidebar).getByRole("link", { name: /^my profile$/i })).toHaveAttribute("href", "#candidate-profile");
+      expect(within(sidebar).getByRole("link", { name: /^resume and edit$/i })).toHaveAttribute("href", "#candidate-resume");
+      expect(within(sidebar).getByRole("link", { name: /^help & support$/i })).toHaveAttribute("href", "#candidate-support");
+    });
+
+    it("routes recruiter Help & Support to the shared support page", async () => {
+      localStorage.setItem("skillsphere_token", "recruiter-token");
+      localStorage.setItem("skillsphere_role", "recruiter");
+      localStorage.setItem("skillsphere_name", "Manjot Kaur");
+      api.get.mockImplementation((path) => {
+        if (path === "/api/support/tickets") {
+          return Promise.resolve({ data: { items: [], total: 0, page: 1, limit: 10, total_pages: 1 } });
+        }
+        if (path === "/api/recruiters/jobs") return Promise.resolve({ data: [] });
+        if (path === "/api/recruiters/stats") return Promise.resolve({ data: {} });
+        if (path === "/api/companies/me") return Promise.resolve({ data: null });
+        return Promise.resolve({ data: [] });
+      });
+
+      render(
+        <MemoryRouter initialEntries={["/recruiter"]}>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      const sidebar = document.querySelector(".workspace-sidebar");
+      const supportLink = within(sidebar).getByRole("link", { name: /^help & support$/i });
+      expect(supportLink).toHaveAttribute("href", "/support");
+      expect(within(sidebar).getAllByRole("link", { name: /^help & support$/i })).toHaveLength(1);
+      expect(screen.queryByRole("heading", { name: "Help & Support Center" })).not.toBeInTheDocument();
+      expect(api.get).not.toHaveBeenCalledWith("/api/support/tickets", expect.anything());
+      fireEvent.click(supportLink);
+      expect(await screen.findByRole("heading", { name: "Help & Support Center" })).toBeInTheDocument();
+      expect(await screen.findByText("You have not submitted any support tickets yet. Need help with anything?")).toBeInTheDocument();
+    });
   });
 });
 

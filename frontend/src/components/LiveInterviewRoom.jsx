@@ -48,6 +48,9 @@ export default function LiveInterviewRoom() {
   const localStreamRef = useRef(null);
   const timerRef = useRef(null);
   const containerRef = useRef(null);
+  const pollIntervalRef = useRef(null);
+  const recordingStartRequestedRef = useRef(false);
+  const localMediaPublishedRef = useRef(false);
 
   // 1. Initial Device & Media Check
   const startMediaCheck = useCallback(async () => {
@@ -95,10 +98,15 @@ export default function LiveInterviewRoom() {
       await startMediaCheck();
       setLoading(false);
     } catch (err) {
+      if (err?.response?.status === 401) {
+        navigate(`/login?next=${encodeURIComponent(`/live-interview/${interviewId}`)}`, { replace: true });
+        setLoading(false);
+        return;
+      }
       setError(await parseApiError(err, "Unable to load interview session."));
       setLoading(false);
     }
-  }, [interviewId, startMediaCheck]);
+  }, [interviewId, navigate, startMediaCheck]);
 
   useEffect(() => {
     loadInterviewSession();
@@ -113,8 +121,27 @@ export default function LiveInterviewRoom() {
       if (timerRef.current) {
         clearInterval(timerRef.current);
       }
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+      }
     };
   }, [loadInterviewSession]);
+
+  useEffect(() => {
+    if (!sessionData?.is_recruiter || phase === "ended") return undefined;
+    const intervalId = setInterval(async () => {
+      try {
+        const response = await api.get(`/api/interviews/${interviewId}/session-status`);
+        setSessionData(response.data);
+        setCandidateWaiting(Boolean(response.data.candidate_in_waiting_room));
+        setIsRecording(Boolean(response.data.recording_active));
+        if (response.data.status === "completed") setPhase("ended");
+      } catch {
+        // Keep the room usable during brief status API interruptions.
+      }
+    }, 3000);
+    return () => clearInterval(intervalId);
+  }, [interviewId, sessionData?.is_recruiter, phase]);
 
   // Handle local video element binding when stream changes
   useEffect(() => {
@@ -124,11 +151,27 @@ export default function LiveInterviewRoom() {
   }, [localStream, phase]);
 
   // 3. Connect to LiveKit Room
+  const startRecordingAfterBothParticipantsConnect = useCallback(async (room) => {
+    if (!sessionData?.is_recruiter || !localMediaPublishedRef.current || room.remoteParticipants.size < 1 || recordingStartRequestedRef.current) return;
+    recordingStartRequestedRef.current = true;
+    try {
+      const result = await api.post(`/api/interviews/${interviewId}/recording/start`);
+      setIsRecording(["pending", "starting", "uploading"].includes(result.data?.upload_status));
+      setSessionData((current) => current ? { ...current, status: "in_progress", recording_active: true } : current);
+      setActionNotice("Both participants are connected. Interview recording has started.");
+    } catch (requestError) {
+      recordingStartRequestedRef.current = false;
+      setError(await parseApiError(requestError, "The room is connected, but recording could not start."));
+    }
+  }, [interviewId, sessionData?.is_recruiter]);
+
   const connectToLiveKitRoom = useCallback(async () => {
     setError("");
     try {
       const tokenRes = await api.post(`/api/interviews/${interviewId}/livekit-token`);
       const { token, livekit_url, room_name } = tokenRes.data;
+      recordingStartRequestedRef.current = false;
+      localMediaPublishedRef.current = false;
 
       const room = new Room({
         adaptiveStream: true,
@@ -138,7 +181,6 @@ export default function LiveInterviewRoom() {
 
       room.on(RoomEvent.Connected, () => {
         setConnectionState("connected");
-        setIsRecording(true); // Recording policy starts recording on session active
       });
 
       room.on(RoomEvent.Reconnecting, () => {
@@ -154,7 +196,8 @@ export default function LiveInterviewRoom() {
       });
 
       room.on(RoomEvent.ParticipantConnected, (participant) => {
-        setRemoteParticipants((prev) => [...prev, participant]);
+        setRemoteParticipants((prev) => prev.some((item) => item.sid === participant.sid) ? prev : [...prev, participant]);
+        startRecordingAfterBothParticipantsConnect(room);
       });
 
       room.on(RoomEvent.ParticipantDisconnected, (participant) => {
@@ -171,45 +214,53 @@ export default function LiveInterviewRoom() {
         track.detach();
       });
 
-      // Connect to LiveKit SFU server
-      try {
-        await room.connect(livekit_url, token);
-        // Publish local camera and microphone
-        const localTracks = await createLocalTracks({
-          audio: selectedAudioDevice ? { deviceId: selectedAudioDevice } : true,
-          video: selectedVideoDevice ? { deviceId: selectedVideoDevice } : true,
-        });
-        for (const track of localTracks) {
-          await room.localParticipant.publishTrack(track);
-        }
-      } catch (lkErr) {
-        console.warn("LiveKit media server connect fallback (dev/offline mode):", lkErr);
-        // Graceful fallback: room runs in local simulated mode with real webcam/mic stream
-        setConnectionState("connected");
+      // A room is active only after the actual LiveKit SFU and local tracks connect.
+      await room.connect(livekit_url, token);
+      const localTracks = await createLocalTracks({
+        audio: selectedAudioDevice ? { deviceId: selectedAudioDevice } : true,
+        video: selectedVideoDevice ? { deviceId: selectedVideoDevice } : true,
+      });
+      for (const track of localTracks) {
+        await room.localParticipant.publishTrack(track);
       }
+      localMediaPublishedRef.current = true;
+      const joinedParticipants = Array.from(room.remoteParticipants.values());
+      setRemoteParticipants(joinedParticipants);
 
       setPhase("active");
+      await startRecordingAfterBothParticipantsConnect(room);
       // Start duration counter
       timerRef.current = setInterval(() => {
         setDurationSeconds((s) => s + 1);
       }, 1000);
     } catch (err) {
+      if (roomRef.current) {
+        await roomRef.current.disconnect().catch(() => {});
+        roomRef.current = null;
+      }
+      setConnectionState("disconnected");
+      localMediaPublishedRef.current = false;
       setError(await parseApiError(err, "Failed to connect to LiveKit interview room."));
     }
-  }, [interviewId, selectedAudioDevice, selectedVideoDevice]);
+  }, [interviewId, selectedAudioDevice, selectedVideoDevice, startRecordingAfterBothParticipantsConnect]);
 
   // 4. Candidate enters waiting room
   const handleJoinWaitingRoom = async () => {
     setError("");
     try {
-      await api.post(`/api/interviews/${interviewId}/waiting-room/join`);
+      const joinResponse = await api.post(`/api/interviews/${interviewId}/waiting-room/join`);
+      if (joinResponse.data?.admitted || sessionData?.candidate_admitted) {
+        await connectToLiveKitRoom();
+        return;
+      }
       setPhase("waiting");
       // Poll waiting room admission status every 3 seconds
-      const pollInterval = setInterval(async () => {
+      pollIntervalRef.current = setInterval(async () => {
         try {
           const res = await api.get(`/api/interviews/${interviewId}/session-status`);
           if (res.data.status === "in_progress" || res.data.candidate_admitted) {
-            clearInterval(pollInterval);
+            clearInterval(pollIntervalRef.current);
+            pollIntervalRef.current = null;
             await connectToLiveKitRoom();
           }
         } catch {
@@ -227,10 +278,7 @@ export default function LiveInterviewRoom() {
     try {
       await api.post(`/api/interviews/${interviewId}/waiting-room/admit`);
       setCandidateWaiting(false);
-      setActionNotice("Candidate admitted.");
-      if (phase !== "active") {
-        await connectToLiveKitRoom();
-      }
+      setActionNotice("Candidate admitted. Recording will begin after both participants connect.");
     } catch (err) {
       setError(await parseApiError(err, "Unable to admit candidate."));
     }
@@ -337,9 +385,7 @@ export default function LiveInterviewRoom() {
         <section className="panel empty-state" style={{ maxWidth: "600px", margin: "40px auto", textAlign: "center" }}>
           <span className="eyebrow">Interview Completed</span>
           <h1>Live Interview Ended</h1>
-          <p>
-            The interview has concluded. The recording is securely processed and stored in Cloudinary for authorized review.
-          </p>
+          <p>The interview has ended. Any recording is being processed and will appear for authorized review when ready.</p>
           <div className="card-actions" style={{ justifyContent: "center", marginTop: "24px" }}>
             <Link className="button" to={role === "recruiter" ? "/recruiter" : "/candidate"}>
               Return to Dashboard
@@ -543,6 +589,16 @@ export default function LiveInterviewRoom() {
           <button type="button" className="button button-secondary" onClick={handleLeaveInterview}>
             Leave Call
           </button>
+
+          {sessionData?.is_recruiter && remoteParticipants.length > 0 && !isRecording && (
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => roomRef.current && startRecordingAfterBothParticipantsConnect(roomRef.current)}
+            >
+              Retry Recording Start
+            </button>
+          )}
 
           {/* End Interview for Everyone (Recruiter Only) */}
           {sessionData?.is_recruiter && (

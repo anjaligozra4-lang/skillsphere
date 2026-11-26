@@ -252,6 +252,8 @@ export default function AdminInterviewsAndNotifications({ onFeedback }) {
             <option value="interview_scheduled">Interview Scheduled</option>
             <option value="interview_rescheduled">Interview Rescheduled</option>
             <option value="interview_cancelled">Interview Cancelled</option>
+            <option value="assessment_scheduled">Assessment Scheduled</option>
+            <option value="assessment_rescheduled">Assessment Rescheduled</option>
           </select>
           <input type="date" aria-label="Admin notifications from date" value={notifFromDate} onChange={(e) => setNotifFromDate(e.target.value)} />
           <input type="date" aria-label="Admin notifications to date" value={notifToDate} onChange={(e) => setNotifToDate(e.target.value)} />

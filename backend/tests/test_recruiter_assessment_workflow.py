@@ -320,6 +320,7 @@ def test_recruiter_assessment_workflow_end_to_end_23_steps(
     assert result_row["is_passed"] is True
     assert result_row["result_status"] == "Selected for next round"
     assert result_row["test_status"] == "submitted"
+    assert result_row["submitted_at"] is not None
     assert result_row["proctoring_event_count"] >= 2
 
     # 20. Recruiter opens detailed answers & submission review
@@ -452,4 +453,287 @@ def test_recruiter_assessment_link_expiry_and_resend(
         from app.models import AssessmentAssignment
         a = db.get(AssessmentAssignment, assignment_id)
         assert ensure_utc(a.expires_at) > utc_now()
+        assert a.test_status == "assigned"
+
+
+def test_candidate_my_assessments_and_unattempted_evaluation(
+    client: TestClient, database, smtp_outbox
+):
+    rec_headers, job_id = _setup_recruiter_and_job(client, database, smtp_outbox, email="rec-myass@example.com")
+    admin_headers = _create_admin(client, database, smtp_outbox, email="admin-myass@example.com")
+
+    # 1. Admin creates 2 MCQs
+    q1 = client.post("/api/admin/question-bank", json={
+        "question_type": "mcq",
+        "skill": "Python",
+        "category": "Core",
+        "difficulty": "Easy",
+        "question_text": "What is Python's list type?",
+        "options": ["list", "array", "vector", "tuple"],
+        "correct_option_index": 0,
+        "marks": 5,
+    }, headers=admin_headers).json()["id"]
+
+    q2 = client.post("/api/admin/question-bank", json={
+        "question_type": "mcq",
+        "skill": "FastAPI",
+        "category": "API",
+        "difficulty": "Medium",
+        "question_text": "What is Dependency Injection in FastAPI?",
+        "options": ["Depends", "Inject", "Require", "Service"],
+        "correct_option_index": 0,
+        "marks": 5,
+    }, headers=admin_headers).json()["id"]
+
+    # 2. Recruiter creates and publishes assessment
+    pub = client.post("/api/recruiter/assessments", json={
+        "job_id": job_id,
+        "title": "Backend Engineering MCQ",
+        "instructions": "Attempt both questions within 20 mins.",
+        "duration_minutes": 20,
+        "passing_marks": 5,
+        "question_ids": [q1, q2],
+        "status": "published",
+    }, headers=rec_headers)
+    assert pub.status_code == 201
+    assessment_id = pub.json()["id"]
+
+    # 3. Candidate registers, applies, and is shortlisted
+    cand_token = register_and_login(client, "cand-myass@example.com", "candidate", smtp_outbox)
+    cand_headers = {"Authorization": f"Bearer {cand_token}"}
+    client.put("/api/candidates/me", json={
+        "education": "BS CS",
+        "experience": "2 yrs",
+        "skills": ["Python", "FastAPI"],
+    }, headers=cand_headers)
+    app = client.post(f"/api/jobs/{job_id}/apply", headers=cand_headers).json()
+    with database() as db:
+        from app.models import Application
+        db.get(Application, app["id"]).status = "shortlisted"
+        db.commit()
+
+    # 4. Recruiter assigns assessment to candidate
+    assign_res = client.post(
+        f"/api/recruiter/assessments/{assessment_id}/assign",
+        json={"application_ids": [app["id"]]},
+        headers=rec_headers,
+    )
+    assert assign_res.status_code == 200
+    assignment_id = assign_res.json()["results"][0]["assignment_id"]
+
+    # 5. Candidate checks in-app notifications -> contains assessment link
+    notifs_res = client.get("/api/notifications/me", headers=cand_headers)
+    assert notifs_res.status_code == 200
+    notifs = notifs_res.json()
+    ass_notif = next((n for n in notifs if n["notification_type"] == "assessment_assigned"), None)
+    assert ass_notif is not None
+    assert "/assessment/" in ass_notif["link"]
+
+    # 6. Candidate checks GET /api/assessments/my
+    my_ass_res = client.get("/api/assessments/my", headers=cand_headers)
+    assert my_ass_res.status_code == 200
+    my_assessments = my_ass_res.json()
+    assert len(my_assessments) >= 1
+    target_ass = next(a for a in my_assessments if a["assignment_id"] == assignment_id)
+    assert target_ass["assessment_title"] == "Backend Engineering MCQ"
+    assert target_ass["total_questions"] == 2
+    assert target_ass["total_marks"] == 10
+    assert target_ass["duration_minutes"] == 20
+    assert target_ass["passing_marks"] == 5
+    assert target_ass["test_status"] == "assigned"
+    assert target_ass["launch_token"] is not None
+    assert target_ass["score"] is None
+
+    # 7. Manually expire the assignment in DB
+    with database() as db:
+        from app.models import AssessmentAssignment
+        a = db.get(AssessmentAssignment, assignment_id)
+        a.expires_at = utc_now() - timedelta(minutes=5)
+        db.commit()
+
+    # 8. Recruiter checks results detail for the expired unattempted assignment
+    detail_res = client.get(f"/api/recruiter/assessment-results/{assignment_id}", headers=rec_headers)
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["test_status"] == "expired"
+    assert detail["is_submitted"] is False
+    assert detail["obtained_marks"] is None
+    # Crucial fix verification: unattempted questions must NOT be marked is_correct=False
+    for q in detail["questions"]:
+        assert q["is_answered"] is False
+        assert q["is_correct"] is None
+        assert q["marks_awarded"] == 0
+
+    # 9. Recruiter resends/extends the assignment
+    resend_res = client.post(f"/api/recruiter/assignments/{assignment_id}/resend", headers=rec_headers)
+    assert resend_res.status_code == 200
+    assert resend_res.json()["test_status"] == "assigned"
+
+    # 10. Candidate rechecks GET /api/assessments/my -> status is assigned again with fresh launch token
+    refreshed_ass_res = client.get("/api/assessments/my", headers=cand_headers)
+    assert refreshed_ass_res.status_code == 200
+    refreshed_item = next(a for a in refreshed_ass_res.json() if a["assignment_id"] == assignment_id)
+    assert refreshed_item["test_status"] == "assigned"
+    assert refreshed_item["launch_token"] is not None
+
+
+def test_frontend_developer_assessment_creation_editing_and_skills_coverage(client: TestClient, database, smtp_outbox):
+    # 0. Seed centralized Question Bank defaults into the test database
+    with database() as db:
+        from app.question_bank_seed import ensure_platform_defaults
+        ensure_platform_defaults(db, seed_questions=True)
+
+    # 1. Setup recruiter and Frontend Developer job with 7 required skills
+    email = "rec-frontend-dev@example.com"
+    token = register_and_login(client, email, "recruiter", smtp_outbox)
+    rec_headers = {"Authorization": f"Bearer {token}"}
+    comp_res = client.post("/api/companies", json={"name": "FrontendTech"}, headers=rec_headers)
+    assert comp_res.status_code == 200
+    with database() as db:
+        comp = db.get(Company, comp_res.json()["id"])
+        comp.is_approved = True
+        db.commit()
+
+    target_skills = ["React", "REST API", "JavaScript", "HTML", "CSS", "Git", "Responsive Design"]
+    job_res = client.post(
+        "/api/jobs",
+        json={
+            "title": "Frontend Developer",
+            "description": "Build high performance, accessible, responsive web interfaces.",
+            "location": "Remote",
+            "employment_type": "full_time",
+            "experience_min": 2,
+            "experience_max": 5,
+            "skills": target_skills,
+        },
+        headers=rec_headers,
+    )
+    assert job_res.status_code == 201
+    job_id = job_res.json()["id"]
+    with database() as db:
+        db.get(Job, job_id).status = "published"
+        db.commit()
+
+    # 2. Browse Question Bank: Responsive Design and HTML questions must be discoverable
+    qb_res = client.get(f"/api/recruiter/question-bank?job_id={job_id}", headers=rec_headers)
+    assert qb_res.status_code == 200
+    qb_data = qb_res.json()
+    assert "Responsive Design" in qb_data["skills"]
+    assert "HTML" in qb_data["skills"]
+    assert set(target_skills).issubset(set(qb_data["skills"]))
+
+    # Pick 12 questions: 2 HTML, 2 CSS, 2 JS, 2 React, 1 REST API, 1 Git, 2 Responsive Design
+    items_by_skill = {}
+    for item in qb_data["items"]:
+        items_by_skill.setdefault(item["skill"], []).append(item)
+
+    selected_ids = []
+    # HTML (2)
+    selected_ids.extend([q["id"] for q in items_by_skill["HTML"][:2]])
+    # CSS (2)
+    selected_ids.extend([q["id"] for q in items_by_skill["CSS"][:2]])
+    # JavaScript (2)
+    selected_ids.extend([q["id"] for q in items_by_skill["JavaScript"][:2]])
+    # React (2)
+    selected_ids.extend([q["id"] for q in items_by_skill["React"][:2]])
+    # REST API (1)
+    selected_ids.extend([q["id"] for q in items_by_skill["REST API"][:1]])
+    # Git (1)
+    selected_ids.extend([q["id"] for q in items_by_skill["Git"][:1]])
+    # Responsive Design (2)
+    selected_ids.extend([q["id"] for q in items_by_skill["Responsive Design"][:2]])
+
+    assert len(selected_ids) == 12
+
+    # 3. Create published assessment with future expiry date
+    future_expiry = (utc_now() + timedelta(days=7)).isoformat()
+    create_res = client.post(
+        "/api/recruiter/assessments",
+        json={
+            "job_id": job_id,
+            "title": "Frontend Developer Assessment - Round 1",
+            "description": "Evaluate frontend proficiency across 7 required competencies.",
+            "instructions": "Answer all 12 multiple choice questions carefully.",
+            "duration_minutes": 30,
+            "passing_marks": 6,
+            "expires_at": future_expiry,
+            "question_ids": selected_ids,
+            "status": "published",
+        },
+        headers=rec_headers,
+    )
+    assert create_res.status_code in (200, 201)
+    created = create_res.json()
+    ass_id = created["id"]
+    assert created["total_questions"] == 12
+    assert created["total_marks"] == 12
+    assert created["status"] == "published"
+    assert created["covered_skills"] == target_skills
+    assert created["missing_skills"] == []
+
+    # 4. Edit Assessment: Reorder questions and update title (MUST NOT create duplicate record)
+    reversed_ids = list(reversed(selected_ids))
+    update_res = client.put(
+        f"/api/recruiter/assessments/{ass_id}",
+        json={
+            "job_id": job_id,
+            "title": "Frontend Developer Assessment - Round 1 (Reordered)",
+            "description": "Updated description",
+            "instructions": "Updated instructions",
+            "duration_minutes": 35,
+            "passing_marks": 7,
+            "expires_at": future_expiry,
+            "question_ids": reversed_ids,
+            "status": "published",
+        },
+        headers=rec_headers,
+    )
+    assert update_res.status_code == 200
+    updated = update_res.json()
+    assert updated["id"] == ass_id  # In-place update, no duplicate record!
+    assert updated["title"] == "Frontend Developer Assessment - Round 1 (Reordered)"
+    assert updated["total_questions"] == 12
+    assert updated["duration_minutes"] == 35
+    assert updated["passing_marks"] == 7
+    # Verify new ordering
+    q_order = [q["question_bank_id"] for q in updated["questions"]]
+    assert q_order == reversed_ids
+
+    # 5. Validation: Attempting to update a published assessment with a past expiry date returns 422
+    past_expiry = (utc_now() - timedelta(days=2)).isoformat()
+    past_update_res = client.put(
+        f"/api/recruiter/assessments/{ass_id}",
+        json={
+            "job_id": job_id,
+            "title": "Frontend Developer Assessment",
+            "instructions": "Instructions",
+            "duration_minutes": 30,
+            "passing_marks": 6,
+            "expires_at": past_expiry,
+            "question_ids": selected_ids,
+            "status": "published",
+        },
+        headers=rec_headers,
+    )
+    assert past_update_res.status_code == 422
+    assert "Assessment expiry date must be in the future" in past_update_res.json()["detail"]
+
+    # 6. Draft update allows saving even with past or null expiry
+    draft_update_res = client.put(
+        f"/api/recruiter/assessments/{ass_id}",
+        json={
+            "job_id": job_id,
+            "title": "Frontend Developer Assessment (Draft Work)",
+            "instructions": "Instructions",
+            "duration_minutes": 30,
+            "passing_marks": 6,
+            "expires_at": past_expiry,
+            "question_ids": selected_ids,
+            "status": "draft",
+        },
+        headers=rec_headers,
+    )
+    assert draft_update_res.status_code == 200
+    assert draft_update_res.json()["status"] == "draft"
+
 

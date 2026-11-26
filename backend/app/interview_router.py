@@ -1,5 +1,6 @@
 from datetime import date, datetime, time
 import re
+import secrets
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
@@ -8,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api import get_or_create_recruiter_profile, require_roles
 from app.core.security import ensure_utc, isoformat_utc, utc_now
+from app.core.config import get_settings
 from app.database import get_db
 from app.matching_workflow import record_status_history
 from app.models import (
@@ -26,6 +28,7 @@ from app.notification_service import (
     NotificationAlreadySentError,
     NotificationNotFoundError,
     process_due_interview_reminders,
+    record_candidate_notification,
     retry_email_notification,
     send_interview_notification,
     serialize_email_notification,
@@ -209,8 +212,8 @@ class InterviewFeedbackRequest(BaseModel):
     @classmethod
     def validate_completion_status(cls, value: str) -> str:
         normalized = (value or "").strip().lower()
-        if normalized not in {"completed", "no_show"}:
-            raise ValueError("Interview outcome status must be 'completed' or 'no_show'.")
+        if normalized not in {"completed", "no_show", "in_progress", "feedback_pending"}:
+            raise ValueError("Interview outcome status must be 'completed', 'no_show', 'in_progress', or 'feedback_pending'.")
         return normalized
 
     @model_validator(mode="after")
@@ -283,6 +286,10 @@ def _serialize_interview(interview: Interview, *, include_notifications: bool = 
         "interview_mode": interview.interview_mode,
         "interview_type": getattr(interview, "interview_type", None) or "live_recruiter",
         "livekit_room_name": getattr(interview, "livekit_room_name", None),
+        "has_completed_recording": any(
+            item.upload_status == "completed" and bool(item.cloudinary_public_id)
+            for item in interview.recordings
+        ),
         "scheduled_at": isoformat_utc(interview.scheduled_at),
         "started_at": isoformat_utc(getattr(interview, "started_at", None)),
         "ended_at": isoformat_utc(getattr(interview, "ended_at", None)),
@@ -458,6 +465,18 @@ def _schedule_interview_for_application(
         )
         db.refresh(interview)
 
+    dt_str = interview.scheduled_at.strftime('%b %d, %Y at %I:%M %p') if interview.scheduled_at else 'TBD'
+    record_candidate_notification(
+        db,
+        candidate_id=application.candidate_id,
+        application_id=application.id,
+        title="Interview Scheduled",
+        message=f"Round {interview.round_number} ({interview.round_name}) has been scheduled for {dt_str}.",
+        notification_type="interview_scheduled",
+        link=f"/jobs/{application.job_id}",
+        commit=True,
+    )
+
     return {
         "interview": _serialize_interview(interview, include_notifications=True),
         "notification": serialize_email_notification(notification) if notification else None,
@@ -491,7 +510,12 @@ def schedule_live_interview(
     if not scheduled_at_raw:
         raise HTTPException(400, "scheduled_at is required.")
 
-    scheduled_at = ensure_utc(datetime.fromisoformat(str(scheduled_at_raw).replace("Z", "+00:00")))
+    try:
+        scheduled_at = ensure_utc(datetime.fromisoformat(str(scheduled_at_raw).replace("Z", "+00:00")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, "scheduled_at must be a valid ISO-8601 date and time.") from exc
+    if scheduled_at is None:
+        raise HTTPException(400, "scheduled_at must include a valid date and time.")
     if scheduled_at <= utc_now():
         raise HTTPException(400, "Interview date and time must be in the future.")
 
@@ -499,8 +523,27 @@ def schedule_live_interview(
     room_name = f"skillsphere-interview-{secrets.token_hex(6)}"
 
     recruiter = get_or_create_recruiter_profile(db, user)
-    round_num = int(payload.get("round_number") or 1)
-    round_name = (payload.get("round_name") or f"Interview Round {round_num}").strip()
+    try:
+        round_num = int(payload.get("round_number") or 1)
+        duration_minutes = int(payload.get("duration_minutes") or 45)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, "round_number and duration_minutes must be integers.") from exc
+    if not 1 <= round_num <= 20 or not 10 <= duration_minutes <= 480:
+        raise HTTPException(400, "round_number must be 1–20 and duration_minutes must be 10–480.")
+    round_name = str(payload.get("round_name") or f"Interview Round {round_num}").strip()
+    if not round_name or len(round_name) > 120:
+        raise HTTPException(400, "round_name must contain 1–120 characters.")
+
+    for existing in application.interviews:
+        existing_dt = ensure_utc(existing.scheduled_at)
+        if (
+            existing.status in {"scheduled", "rescheduled"}
+            and existing.round_number == round_num
+            and existing_dt is not None
+            and existing_dt.replace(microsecond=0) == scheduled_at.replace(microsecond=0)
+            and existing.interview_mode == "online"
+        ):
+            raise HTTPException(409, f"Interview Round {round_num} is already scheduled at this date and time.")
 
     interview = Interview(
         application_id=application.id,
@@ -514,36 +557,41 @@ def schedule_live_interview(
         interview_type=(payload.get("interview_type") or "live_recruiter").strip(),
         livekit_room_name=room_name,
         scheduled_at=scheduled_at,
-        duration_minutes=int(payload.get("duration_minutes") or 45),
+        duration_minutes=duration_minutes,
         timezone=(payload.get("timezone") or "UTC").strip(),
+        is_waiting_room_enabled=bool(payload.get("is_waiting_room_enabled", True)),
         meeting_link=f"{settings.frontend_base_url}/live-interview",
         interviewer_name=(payload.get("interviewer_name") or user.full_name or "Recruiter").strip(),
         notes_for_candidate=(payload.get("notes_for_candidate") or "").strip() or None,
         internal_notes=(payload.get("internal_notes") or "").strip() or None,
         status="scheduled",
     )
-    db.add(interview)
-    db.flush()
-    interview.meeting_link = f"{settings.frontend_base_url}/live-interview/{interview.id}"
+    try:
+        db.add(interview)
+        db.flush()
+        interview.meeting_link = f"{settings.frontend_base_url}/live-interview/{interview.id}"
 
-    if application.status in _AUTO_ADVANCE_TO_INTERVIEW_FROM:
-        prev_status = application.status
-        application.status = "interview"
-        application.manual_status_override = True
-        record_status_history(
-            db=db,
-            application=application,
-            previous_status=prev_status,
-            new_status="interview",
-            actor_name=user.full_name,
-            actor_role="recruiter",
-            source="livekit_scheduler",
-            actor_user_id=user.id,
-            note=f"Scheduled Live Interview (Round {interview.round_number}).",
-        )
+        if application.status in _AUTO_ADVANCE_TO_INTERVIEW_FROM:
+            prev_status = application.status
+            application.status = "interview"
+            application.manual_status_override = True
+            record_status_history(
+                db=db,
+                application=application,
+                previous_status=prev_status,
+                new_status="interview",
+                actor_name=user.full_name,
+                actor_role="recruiter",
+                source="livekit_scheduler",
+                actor_user_id=user.id,
+                note=f"Scheduled Live Interview (Round {interview.round_number}).",
+            )
 
-    db.commit()
-    db.refresh(interview)
+        db.commit()
+        db.refresh(interview)
+    except Exception:
+        db.rollback()
+        raise
 
     if payload.get("send_email", True):
         try:
@@ -557,7 +605,19 @@ def schedule_live_interview(
             )
             db.refresh(interview)
         except Exception:
-            pass
+            db.rollback()
+
+    dt_str = interview.scheduled_at.strftime("%b %d, %Y at %I:%M %p")
+    record_candidate_notification(
+        db,
+        candidate_id=application.candidate_id,
+        application_id=application.id,
+        title="Interview Scheduled",
+        message=f"Round {interview.round_number} ({interview.round_name}) has been scheduled for {dt_str}.",
+        notification_type="interview_scheduled",
+        link=f"/jobs/{application.job_id}",
+        commit=True,
+    )
 
     return {
         "interview": _serialize_interview(interview, include_notifications=True),
@@ -748,11 +808,25 @@ def _perform_reschedule(
                 db,
                 interview,
                 "interview_rescheduled",
+                previous_scheduled_at=old_dt,
                 triggered_by_user_id=user.id,
                 deduplicate_sent=True,
                 commit=True,
             )
             db.refresh(interview)
+
+        if candidate_facing_changed:
+            dt_str = interview.scheduled_at.strftime('%b %d, %Y at %I:%M %p') if interview.scheduled_at else 'TBD'
+            record_candidate_notification(
+                db,
+                candidate_id=interview.application.candidate_id,
+                application_id=interview.application_id,
+                title="Interview Rescheduled",
+                message=f"Round {interview.round_number} ({interview.round_name}) has been rescheduled to {dt_str}.",
+                notification_type="interview_rescheduled",
+                link=f"/jobs/{interview.job_id}",
+                commit=True,
+            )
 
     notification_status = (
         notification.status
@@ -819,6 +893,17 @@ def cancel_interview(
         )
         db.refresh(interview)
 
+    record_candidate_notification(
+        db,
+        candidate_id=interview.application.candidate_id,
+        application_id=interview.application_id,
+        title="Interview Cancelled",
+        message=f"Round {interview.round_number} ({interview.round_name}) has been cancelled.",
+        notification_type="interview_cancelled",
+        link=f"/jobs/{interview.job_id}",
+        commit=True,
+    )
+
     return {
         "cancelled_changed": True,
         "interview": _serialize_interview(interview, include_notifications=True),
@@ -838,6 +923,13 @@ def save_interview_feedback(
     interview = _load_owned_interview(db, interview_id, user)
     if interview.status == "cancelled":
         raise HTTPException(409, "Cancelled interviews cannot receive feedback or outcomes.")
+    if (
+        payload.status == "completed"
+        and interview.livekit_room_name
+        and interview.status != "completed"
+        and not interview.ended_at
+    ):
+        raise HTTPException(409, "A LiveKit interview can only be marked completed after the live room has ended.")
 
     if payload.feedback is not None:
         interview.feedback = payload.feedback

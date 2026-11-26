@@ -6,6 +6,8 @@ from urllib.parse import quote_plus
 
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -60,6 +62,18 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True
     smtp_use_ssl: bool = False
 
+    # QA email is disabled by default and uses a separate, loopback-only sink
+    # configuration. These fields never inherit the regular SMTP settings.
+    qa_email_sink_enabled: bool = Field(
+        default=False,
+        validation_alias="QA_EMAIL_SINK_ENABLED",
+    )
+    qa_smtp_host: str = Field(default="", validation_alias="QA_SMTP_HOST")
+    qa_smtp_port: int = Field(default=1025, validation_alias="QA_SMTP_PORT")
+    qa_smtp_username: str = Field(default="", validation_alias="QA_SMTP_USERNAME")
+    qa_smtp_password: str = Field(default="", validation_alias="QA_SMTP_PASSWORD")
+    qa_smtp_from_email: str = Field(default="", validation_alias="QA_SMTP_FROM_EMAIL")
+
     # Frontend URL & Assessment settings
     frontend_base_url: str = "http://localhost:5174"
     assessment_duration_minutes: int = 30
@@ -68,6 +82,7 @@ class Settings(BaseSettings):
 
     # Optional External AI Provider for test generation / matching enhancement
     ai_provider: str = "none"
+    gemini_api_key: str = ""
     ai_api_key: str = ""
     ai_model: str = ""
     ai_require_external: bool = False
@@ -82,17 +97,29 @@ class Settings(BaseSettings):
             "DATABASE_URL",
         ),
     )
+    # Kept separate from the legacy DATABASE_URL aliases so QA cannot mistake
+    # DATABASE_URL (or a local MySQL/SQLite fallback) for an explicit QA target.
+    qa_database_url_override: str = Field(
+        default="",
+        validation_alias="DATABASE_URL_OVERRIDE",
+    )
 
     # Cloudinary recording storage
     cloudinary_cloud_name: str = ""
     cloudinary_api_key: str = ""
     cloudinary_api_secret: str = ""
+    qa_cloudinary_cloud_name: str = Field(default="", validation_alias="QA_CLOUDINARY_CLOUD_NAME")
+    qa_cloudinary_api_key: str = Field(default="", validation_alias="QA_CLOUDINARY_API_KEY")
+    qa_cloudinary_api_secret: str = Field(default="", validation_alias="QA_CLOUDINARY_API_SECRET")
 
     # LiveKit real-time communication & Egress
     livekit_url: str = "http://127.0.0.1:7880"
     livekit_api_key: str = ""
     livekit_api_secret: str = ""
     livekit_egress_staging_dir: str = ""
+    qa_livekit_url: str = Field(default="", validation_alias="QA_LIVEKIT_URL")
+    qa_livekit_api_key: str = Field(default="", validation_alias="QA_LIVEKIT_API_KEY")
+    qa_livekit_api_secret: str = Field(default="", validation_alias="QA_LIVEKIT_API_SECRET")
 
     model_config = SettingsConfigDict(
         env_file=(str(BACKEND_ENV_FILE), ".env"),
@@ -103,6 +130,29 @@ class Settings(BaseSettings):
 
     @property
     def database_url(self) -> str:
+        if self.app_env.strip().lower() == "qa":
+            qa_override = self.qa_database_url_override.strip()
+            error = (
+                "APP_ENV=qa requires DATABASE_URL_OVERRIDE to target the "
+                "'skillsphere_qa' database. Database URL details are omitted."
+            )
+            if not qa_override:
+                raise RuntimeError(error)
+
+            try:
+                qa_url = make_url(qa_override)
+            except (ArgumentError, ValueError):
+                raise RuntimeError(error) from None
+
+            if (
+                qa_url.get_backend_name() not in {"mysql", "postgresql"}
+                or not qa_url.host
+                or qa_url.database != "skillsphere_qa"
+            ):
+                raise RuntimeError(error)
+
+            return qa_override
+
         override = (
             self.database_url_override
             or os.environ.get("DATABASE_URL_OVERRIDE", "").strip()

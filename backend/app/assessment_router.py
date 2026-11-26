@@ -15,12 +15,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api import get_or_create_recruiter_profile, optional_current_user, require_roles
+from app.cloudinary_service import configure_cloudinary
 from app.core.config import get_settings
 from app.assessment_service import (
     evaluate_assignment_submission,
     refresh_assignment_lifecycle as _refresh_assignment_lifecycle,
     send_assignment_invitation_email,
 )
+from app.notification_service import record_candidate_notification
 from app.core.security import ensure_utc, hash_opaque_token, isoformat_utc, utc_now
 from app.database import get_db
 from app.models import (
@@ -150,6 +152,10 @@ class PublishAssessmentRequest(BaseModel):
 
 class AssignAssessmentRequest(BaseModel):
     application_ids: list[int] = Field(min_length=1)
+    expires_at: datetime | None = None
+
+
+class ResendAssignmentRequest(BaseModel):
     expires_at: datetime | None = None
 
 
@@ -466,21 +472,8 @@ def admin_get_assessment_recording_playback(
     if not recording.video_format:
         raise HTTPException(409, "Recording video format is unavailable.")
 
-    settings = get_settings()
-    if not all((
-        settings.cloudinary_cloud_name,
-        settings.cloudinary_api_key,
-        settings.cloudinary_api_secret,
-    )):
-        raise HTTPException(503, "Recording storage is not configured.")
-
     try:
-        cloudinary.config(
-            cloud_name=settings.cloudinary_cloud_name,
-            api_key=settings.cloudinary_api_key,
-            api_secret=settings.cloudinary_api_secret,
-            secure=True,
-        )
+        configure_cloudinary()
 
         expires_at = int((utc_now() + timedelta(minutes=10)).timestamp())
         playback_url = private_download_url(
@@ -1076,7 +1069,12 @@ def recruiter_assign_assessment(
         raise HTTPException(422, "Assessment has no questions.")
 
     now = utc_now()
-    expires_at = ensure_utc(payload.expires_at) or ensure_utc(assessment.expires_at) or (now + timedelta(hours=72))
+    chosen_exp = ensure_utc(payload.expires_at)
+    if chosen_exp is None and assessment.expires_at is not None:
+        ass_exp = ensure_utc(assessment.expires_at)
+        if ass_exp > now:
+            chosen_exp = ass_exp
+    expires_at = chosen_exp or (now + timedelta(hours=72))
     if expires_at <= now:
         raise HTTPException(422, "Assignment expiry date must be in the future.")
 
@@ -1142,11 +1140,33 @@ def recruiter_assign_assessment(
             skipped_count += 1
             continue
 
-        email_result = send_assignment_invitation_email(db, assignment, raw_token)
+        email_result = send_assignment_invitation_email(
+            db,
+            assignment,
+            raw_token,
+            is_reschedule=False,
+            triggered_by_user_id=user.id,
+            commit=False,
+        )
         if email_result["invitation_status"] == "sent":
             sent_count += 1
         else:
             failed_count += 1
+
+        record_candidate_notification(
+            db,
+            candidate_id=application.candidate_id,
+            application_id=application.id,
+            title="Skill Assessment Assigned",
+            message=(
+                f"You have been assigned '{assessment.title}' for {application.job.title}. "
+                f"Questions: {assessment.total_questions}. Duration: {assessment.duration_minutes} mins. "
+                f"Deadline: {expires_at.strftime('%b %d, %Y')}."
+            ),
+            notification_type="assessment_assigned",
+            link=f"/assessment/{raw_token}",
+            commit=False,
+        )
 
         outcomes.append({
             "application_id": application.id,
@@ -1173,6 +1193,7 @@ def recruiter_assign_assessment(
 @recruiter_assessment_router.post("/assignments/{assignment_id}/resend")
 def recruiter_resend_assignment(
     assignment_id: int,
+    payload: ResendAssignmentRequest | None = None,
     user=Depends(require_roles("recruiter")),
     db: Session = Depends(get_db),
 ):
@@ -1184,22 +1205,56 @@ def recruiter_resend_assignment(
         raise HTTPException(409, "Candidate has already submitted this assessment.")
 
     now = utc_now()
-    if ensure_utc(assignment.expires_at) <= now:
+    old_expires_at = assignment.expires_at
+    if payload and payload.expires_at is not None:
+        custom_exp = ensure_utc(payload.expires_at)
+        if custom_exp <= now:
+            raise HTTPException(422, "Assessment expiry date must be in the future.")
+        assignment.expires_at = custom_exp
+    else:
         assignment.expires_at = now + timedelta(hours=72)
-        if assignment.test_status == "expired":
-            assignment.test_status = "assigned"
+
+    assignment.test_status = "assigned"
+    assignment.started_at = None
+    assignment.deadline_at = None
+    assignment.submitted_automatically = False
 
     raw_token = secrets.token_urlsafe(32)
     assignment.token_hash = hash_opaque_token(raw_token)
-    email_result = send_assignment_invitation_email(db, assignment, raw_token)
+    email_result = send_assignment_invitation_email(
+        db,
+        assignment,
+        raw_token,
+        is_reschedule=True,
+        previous_expires_at=old_expires_at,
+        triggered_by_user_id=user.id,
+        commit=False,
+    )
+
+    record_candidate_notification(
+        db,
+        candidate_id=assignment.candidate_id,
+        application_id=assignment.application_id,
+        title="Assessment Invitation Resent / Extended",
+        message=(
+            f"Your invitation for '{assignment.assessment.title}' for {assignment.job.title} "
+            f"has been renewed. Deadline: {assignment.expires_at.strftime('%b %d, %Y')}."
+        ),
+        notification_type="assessment_assigned",
+        link=f"/assessment/{raw_token}",
+        commit=False,
+    )
+
     db.commit()
     if email_result["invitation_status"] == "failed":
         raise HTTPException(503, email_result.get("error") or "Failed to send invitation email.")
     return {
         "assignment_id": assignment.id,
         "invitation_status": assignment.invitation_status,
+        "test_status": assignment.test_status,
+        "expires_at": isoformat_utc(assignment.expires_at),
         "sent_at": isoformat_utc(assignment.sent_at),
-        "message": email_result["message"],
+        "message": f"Invitation renewed and resent to {assignment.recipient_email}. Deadline extended.",
     }
 
 
@@ -1383,9 +1438,22 @@ def recruiter_get_assessment_result_detail(
                 "file_size": r.file_size,
             })
 
+    is_submitted = assignment.test_status == "submitted"
     questions = []
     for q in assignment.assessment.questions:
         ans = ans_map.get(q.id)
+        has_answered = ans is not None and ans.selected_option_index is not None
+        if not is_submitted:
+            is_correct = None
+            marks_awarded = 0
+        else:
+            if has_answered:
+                is_correct = bool(ans.is_correct)
+                marks_awarded = ans.marks_awarded
+            else:
+                is_correct = None
+                marks_awarded = 0
+
         questions.append({
             "id": q.id,
             "order_index": q.order_index,
@@ -1399,8 +1467,9 @@ def recruiter_get_assessment_result_detail(
             "correct_option_index": q.correct_option_index,
             "marks": q.marks,
             "selected_option_index": ans.selected_option_index if ans else None,
-            "is_correct": ans.is_correct if ans else False,
-            "marks_awarded": ans.marks_awarded if ans else 0,
+            "is_answered": has_answered,
+            "is_correct": is_correct,
+            "marks_awarded": marks_awarded,
             "explanation": q.explanation,
             "video_recordings": rec_by_q.get(q.id, []),
         })
@@ -1417,6 +1486,7 @@ def recruiter_get_assessment_result_detail(
 
     return {
         **row,
+        "is_submitted": is_submitted,
         "duration_minutes": assignment.assessment.duration_minutes,
         "instructions": assignment.assessment.instructions,
         "questions": questions,
@@ -1484,17 +1554,8 @@ def recruiter_get_assessment_recording_playback(
     if recording.status != "uploaded" or not recording.cloudinary_public_id or not recording.video_format:
         raise HTTPException(409, "This assessment recording is not available for playback.")
 
-    settings = get_settings()
-    if not all((settings.cloudinary_cloud_name, settings.cloudinary_api_key, settings.cloudinary_api_secret)):
-        raise HTTPException(503, "Recording storage is not configured.")
-
     try:
-        cloudinary.config(
-            cloud_name=settings.cloudinary_cloud_name,
-            api_key=settings.cloudinary_api_key,
-            api_secret=settings.cloudinary_api_secret,
-            secure=True,
-        )
+        configure_cloudinary()
         expires_at = int((utc_now() + timedelta(minutes=10)).timestamp())
         playback_url = private_download_url(
             recording.cloudinary_public_id,
@@ -1509,6 +1570,8 @@ def recruiter_get_assessment_recording_playback(
             "playback_url": playback_url,
             "expires_at": isoformat_utc(datetime.fromtimestamp(expires_at, tz=utc_now().tzinfo)),
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(502, "Could not generate the secure recording playback link.") from exc
 
@@ -1559,9 +1622,76 @@ def _verify_assignment_owner(assignment: AssessmentAssignment, user: User) -> No
 
 
 def _serialize_candidate_result(assignment: AssessmentAssignment) -> dict:
+    if assignment.submitted_automatically:
+        return {
+            "message": "Time expired. Your saved answers were evaluated, but this assessment was not submitted.",
+        }
     return {
         "message": "Your assessment has been successfully submitted. Your responses have been recorded and are under review. The assessment was submitted successfully. Our recruitment team will notify you about the next steps.",
     }
+
+
+@assessment_router.get("/my")
+def get_my_assessments(
+    user: User = Depends(require_roles("candidate")),
+    db: Session = Depends(get_db),
+):
+    candidate = db.scalar(select(Candidate).where(Candidate.user_id == user.id))
+    if not candidate:
+        raise HTTPException(404, "Candidate profile not found.")
+
+    assignments = db.scalars(
+        select(AssessmentAssignment)
+        .where(AssessmentAssignment.candidate_id == candidate.id)
+        .order_by(AssessmentAssignment.assigned_at.desc(), AssessmentAssignment.id.desc())
+    ).all()
+
+    now = utc_now()
+    results = []
+    for a in assignments:
+        _refresh_assignment_lifecycle(db, a)
+        assessment = a.assessment
+        job = a.job
+        company = job.company if job else None
+        res_obj = a.result
+        exp = ensure_utc(a.expires_at)
+
+        launch_token = None
+        if a.test_status in ("assigned", "started") and (exp is None or now <= exp):
+            launch_token = create_candidate_assessment_launch_token(a.id, user.id, exp)
+
+        results.append({
+            "assignment_id": a.id,
+            "id": a.id,
+            "assessment_id": a.assessment_id,
+            "assessment_title": assessment.title if assessment else "Assessment",
+            "assessment_type": getattr(assessment, "assessment_type", "mcq") or "mcq",
+            "job_id": a.job_id,
+            "job_title": job.title if job else "Position",
+            "company_name": company.name if company else "SkillSphere",
+            "application_id": a.application_id,
+            "total_questions": assessment.total_questions if assessment else 0,
+            "total_marks": assessment.total_marks if assessment else 0,
+            "duration_minutes": assessment.duration_minutes if assessment else 30,
+            "passing_marks": assessment.passing_marks if assessment else 0,
+            "assigned_at": isoformat_utc(a.assigned_at),
+            "expires_at": isoformat_utc(a.expires_at),
+            "deadline_at": isoformat_utc(a.deadline_at),
+            "test_status": a.test_status,
+            "invitation_status": a.invitation_status,
+            "launch_token": launch_token,
+            "assessment_token": launch_token,
+            "obtained_marks": res_obj.obtained_marks if res_obj else None,
+            "score": res_obj.obtained_marks if res_obj else None,
+            "percentage": float(res_obj.percentage) if res_obj else None,
+            "is_passed": res_obj.is_passed if res_obj else None,
+            "result_status": res_obj.result_status if res_obj else None,
+            "result_message": res_obj.result_message if res_obj else None,
+            "submitted_at": isoformat_utc(a.submitted_at),
+        })
+
+    db.commit()
+    return results
 
 
 @assessment_router.get("/application/{application_id}/token")
@@ -1689,8 +1819,6 @@ def start_or_resume_assessment(
         assignment.test_status = "started"
         assignment.started_at = now
         computed_deadline = now + timedelta(minutes=assessment.duration_minutes)
-        if exp is not None and exp < computed_deadline:
-            computed_deadline = exp
         assignment.deadline_at = computed_deadline
         db.commit()
         db.refresh(assignment)
@@ -1859,22 +1987,9 @@ def upload_assessment_recording(
         raise HTTPException(400, "The recording file is empty.")
     if len(video_data) > max_size:
         raise HTTPException(413, "The recording exceeds the 100 MB upload limit.")
-    settings = get_settings()
-    if not all((
-        settings.cloudinary_cloud_name,
-        settings.cloudinary_api_key,
-        settings.cloudinary_api_secret,
-    )):
-        raise HTTPException(503, "Recording storage is not configured.")
-
     uploaded_public_id = None
     try:
-        cloudinary.config(
-            cloud_name=settings.cloudinary_cloud_name,
-            api_key=settings.cloudinary_api_key,
-            api_secret=settings.cloudinary_api_secret,
-            secure=True,
-        )
+        configure_cloudinary()
 
         result = cloudinary_upload(
             video_data,
@@ -1934,6 +2049,7 @@ def upload_assessment_recording(
         db.rollback()
         if uploaded_public_id:
             try:
+                configure_cloudinary()
                 cloudinary.uploader.destroy(
                     uploaded_public_id,
                     resource_type="video",
@@ -1967,7 +2083,7 @@ def submit_assessment(
     deadline = ensure_utc(assignment.deadline_at)
     timed_out = bool(deadline and now > deadline + timedelta(seconds=10))
 
-    if payload.answers and not timed_out:
+    if payload.answers:
         valid_qids = {q.id for q in assignment.assessment.questions}
         existing_map = {ans.assessment_question_id: ans for ans in assignment.answers}
         for qid, option_idx in payload.answers.items():
@@ -1994,6 +2110,25 @@ def submit_assessment(
     )
     db.commit()
     db.refresh(assignment)
+
+    res = assignment.result
+    if res:
+        was_auto_evaluated = bool(assignment.submitted_automatically)
+        record_candidate_notification(
+            db,
+            candidate_id=assignment.candidate_id,
+            application_id=assignment.application_id,
+            title="Assessment Attempt Evaluated" if was_auto_evaluated else "Assessment Results Available",
+            message=(
+                f"Time expired for '{assignment.assessment.title}'. Saved answers were evaluated; the assessment was not submitted."
+                if was_auto_evaluated
+                else f"You submitted '{assignment.assessment.title}'. Score: {res.obtained_marks}/{res.total_marks} ({res.percentage:.1f}%)."
+            ),
+            notification_type="assessment_result",
+            link=f"/jobs/{assignment.job_id}",
+            commit=True,
+        )
+
     return _serialize_candidate_result(assignment)
 
 

@@ -83,7 +83,9 @@ export function formatInterviewMode(mode) {
 export function formatInterviewStatus(status) {
   const map = {
     scheduled: "Scheduled",
+    in_progress: "In Progress",
     rescheduled: "Rescheduled",
+    feedback_pending: "Feedback Pending",
     completed: "Completed",
     cancelled: "Cancelled",
     no_show: "No Show",
@@ -109,6 +111,8 @@ export function formatNotificationType(type) {
     interview_scheduled: "Interview Scheduled",
     interview_rescheduled: "Interview Rescheduled",
     interview_cancelled: "Interview Cancelled",
+    assessment_scheduled: "Assessment Scheduled",
+    assessment_rescheduled: "Assessment Rescheduled",
   };
   return map[type] || formatStatusLabel(type);
 }
@@ -117,10 +121,13 @@ export function getStatusBadgeClass(status) {
   if (["shortlisted", "selected", "accepted", "hired", "sent", "submitted", "completed", "strong_hire", "hire"].includes(status)) {
     return "status-badge status-badge-success";
   }
-  if (["applied", "under_review", "screening", "interview", "assigned", "started", "scheduled", "rescheduled"].includes(status)) {
+  if (["applied", "under_review", "screening", "interview", "assigned", "started", "scheduled", "rescheduled", "in_progress"].includes(status)) {
     return "status-badge status-badge-info";
   }
-  if (["rejected", "failed", "expired", "cancelled", "no_show", "no_hire"].includes(status)) {
+  if (["feedback_pending", "hold", "negotiation_requested"].includes(status)) {
+    return "status-badge status-badge-warning";
+  }
+  if (["rejected", "failed", "expired", "cancelled", "no_show", "no_hire", "declined"].includes(status)) {
     return "status-badge status-badge-danger";
   }
   return "status-badge status-badge-neutral";

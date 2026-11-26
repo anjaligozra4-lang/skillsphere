@@ -28,6 +28,10 @@ export default function ApplicantProfileModal({
   onNotificationRetried,
   onFeedback,
   actionBusy,
+  onView360,
+  onViewOffers,
+  onOpenScorecard,
+  onReviewProctoring,
 }) {
   const [showQuestions, setShowQuestions] = useState(false);
   const [interviews, setInterviews] = useState([]);
@@ -115,6 +119,33 @@ export default function ApplicantProfileModal({
               </div>
 
               <div className="card-actions">
+                {onView360 && (
+                  <button
+                    type="button"
+                    className="button button-secondary button-small"
+                    onClick={() => onView360(applicant.candidate_id || applicant.id)}
+                  >
+                    Candidate 360°
+                  </button>
+                )}
+                {onViewOffers && (
+                  <button
+                    type="button"
+                    className="button button-secondary button-small"
+                    onClick={() => onViewOffers(applicant.id)}
+                  >
+                    Offers &amp; Onboarding
+                  </button>
+                )}
+                {onReviewProctoring && (
+                  <button
+                    type="button"
+                    className="button button-secondary button-small"
+                    onClick={() => onReviewProctoring({ assignmentId: applicant.assignment_id || applicant.assessment_id, candidateName: applicant.candidate })}
+                  >
+                    Proctoring Evidence
+                  </button>
+                )}
                 {applicant.resume_id && (
                   <button
                     type="button"
@@ -358,6 +389,11 @@ export default function ApplicantProfileModal({
                             {iv.status !== "cancelled" && (
                               <button type="button" className="button button-small" onClick={() => onInterviewAction("feedback", iv)}>
                                 Feedback &amp; Outcome
+                              </button>
+                            )}
+                            {onOpenScorecard && iv.status !== "cancelled" && (
+                              <button type="button" className="button button-secondary button-small" onClick={() => onOpenScorecard(iv)}>
+                                📋 Structured Scorecard
                               </button>
                             )}
                             {editable && (

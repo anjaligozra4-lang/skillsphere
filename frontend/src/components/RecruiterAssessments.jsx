@@ -12,6 +12,26 @@ export function normalizeSkill(value) {
   return norm;
 }
 
+export function toLocalDatetimeInput(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  const year = d.getFullYear();
+  const month = pad(d.getMonth() + 1);
+  const day = pad(d.getDate());
+  const hours = pad(d.getHours());
+  const minutes = pad(d.getMinutes());
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+export function toUtcIsoString(localStr) {
+  if (!localStr) return null;
+  const d = new Date(localStr);
+  if (isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+
 const DEFAULT_INSTRUCTIONS =
   "1. Read each multiple-choice question carefully and choose the single best answer.\n" +
   "2. You can navigate between questions and change answers anytime before submitting.\n" +
@@ -40,6 +60,9 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
   const [showBuilder, setShowBuilder] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [builderError, setBuilderError] = useState("");
+  const [skillWarningDismissed, setSkillWarningDismissed] = useState(false);
+  const [videoError, setVideoError] = useState("");
 
   const [showVideoBuilder, setShowVideoBuilder] = useState(false);
   const [savingVideo, setSavingVideo] = useState(false);
@@ -173,6 +196,8 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
   const startNewAssessment = () => {
     const defaultJobId = eligibleJobs[0]?.id ? String(eligibleJobs[0].id) : "";
     setEditingId(null);
+    setBuilderError("");
+    setSkillWarningDismissed(false);
     setForm({
       job_id: defaultJobId,
       title: "",
@@ -190,6 +215,7 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
 
   const startNewVideoAssessment = () => {
     const defaultJobId = eligibleJobs[0]?.id ? String(eligibleJobs[0].id) : "";
+    setVideoError("");
     setVideoForm({
       job_id: defaultJobId,
       title: "",
@@ -236,20 +262,30 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
   };
 
   const saveVideoAssessment = async (targetStatus = "published") => {
+    if (savingVideo) return;
+    setVideoError("");
+
     if (!videoForm.job_id) {
-      onFeedback?.("Please select a job for this video assessment.", true);
+      const msg = "Please select a job for this video assessment.";
+      setVideoError(msg);
+      onFeedback?.(msg, true);
       return;
     }
     if (!videoForm.title.trim()) {
-      onFeedback?.("Please provide a title for the video assessment.", true);
+      const msg = "Please provide a title for the video assessment.";
+      setVideoError(msg);
+      onFeedback?.(msg, true);
       return;
     }
     const validQuestions = videoForm.questions.filter((q) => q.question_text.trim());
     if (!validQuestions.length) {
-      onFeedback?.("Please add at least one interview question.", true);
+      const msg = "Please add at least one interview question.";
+      setVideoError(msg);
+      onFeedback?.(msg, true);
       return;
     }
     setSavingVideo(true);
+    setVideoError("");
     try {
       await api.post("/api/recruiter/video-assessments", {
         job_id: Number(videoForm.job_id),
@@ -273,9 +309,12 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
         false
       );
       setShowVideoBuilder(false);
+      setVideoError("");
       await loadAssessments();
     } catch (err) {
-      onFeedback?.(await parseApiError(err, "Failed to save video assessment."), true);
+      const errMsg = await parseApiError(err, "Failed to save video assessment.");
+      setVideoError(errMsg);
+      onFeedback?.(errMsg, true);
     } finally {
       setSavingVideo(false);
     }
@@ -316,12 +355,25 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
     }
   };
 
+  const setQuickExpiry = (days) => {
+    const target = new Date();
+    target.setDate(target.getDate() + days);
+    target.setHours(23, 59, 0, 0);
+    setForm((prev) => ({ ...prev, expires_at: toLocalDatetimeInput(target.toISOString()) }));
+  };
+
+  const clearExpiry = () => {
+    setForm((prev) => ({ ...prev, expires_at: "" }));
+  };
+
   const editAssessment = async (item) => {
     try {
       const res = await api.get(`/api/recruiter/assessments/${item.id}`);
       const detail = res.data;
       setEditingId(detail.id);
-      const isPastExpiry = detail.expires_at && new Date(detail.expires_at) <= new Date();
+      setBuilderError("");
+      setSkillWarningDismissed(false);
+      const isPastExpiry = Boolean(detail.expires_at && new Date(detail.expires_at) <= new Date());
       setForm({
         job_id: String(detail.job_id),
         title: detail.title || "",
@@ -329,7 +381,7 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
         instructions: detail.instructions || DEFAULT_INSTRUCTIONS,
         duration_minutes: detail.duration_minutes || 30,
         passing_marks: detail.passing_marks ?? 0,
-        expires_at: isPastExpiry ? "" : (detail.expires_at ? detail.expires_at.slice(0, 16) : ""),
+        expires_at: toLocalDatetimeInput(detail.expires_at),
       });
       setSelectedQuestions(
         (detail.questions || []).map((q) => ({
@@ -346,7 +398,7 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
       setShowBuilder(true);
       if (isPastExpiry) {
         onFeedback?.(
-          "Notice: The draft's previous expiry date was in the past and has been reset. Please set a future expiry date or leave blank.",
+          "Notice: The assessment's previous expiry date was in the past. Update to a future date before publishing, or save as draft.",
           false
         );
       }
@@ -356,7 +408,17 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
   };
 
   const addQuestion = (q) => {
-    if (selectedIds.has(q.id)) return;
+    if (
+      selectedQuestions.some(
+        (sq) =>
+          sq.id === q.id ||
+          (sq.question_text &&
+            q.question_text &&
+            sq.question_text.trim().toLowerCase() === q.question_text.trim().toLowerCase())
+      )
+    ) {
+      return;
+    }
     setSelectedQuestions((prev) => [...prev, q]);
   };
 
@@ -377,52 +439,78 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
   };
 
   const saveAssessment = async (targetStatus) => {
+    if (saving) return;
+    setBuilderError("");
+
     if (!form.job_id) {
-      onFeedback?.("Select a job posting for this assessment.", true);
+      const msg = "Select a job posting for this assessment.";
+      setBuilderError(msg);
+      onFeedback?.(msg, true);
       return;
     }
     if (!form.title.trim()) {
-      onFeedback?.("Enter an assessment title.", true);
+      const msg = "Enter an assessment title before publishing.";
+      setBuilderError(msg);
+      onFeedback?.(msg, true);
       return;
     }
     const dur = Number(form.duration_minutes);
     if (isNaN(dur) || dur < 1 || dur > 240) {
-      onFeedback?.("Assessment duration must be between 1 and 240 minutes.", true);
+      const msg = "Assessment duration must be between 1 and 240 minutes.";
+      setBuilderError(msg);
+      onFeedback?.(msg, true);
       return;
     }
     const passMarks = Number(form.passing_marks);
     if (isNaN(passMarks) || passMarks < 0) {
-      onFeedback?.("Passing marks cannot be negative.", true);
+      const msg = "Passing marks cannot be negative.";
+      setBuilderError(msg);
+      onFeedback?.(msg, true);
       return;
     }
-    if (form.expires_at) {
-      const expDate = new Date(form.expires_at);
-      if (isNaN(expDate.getTime()) || expDate <= new Date()) {
-        onFeedback?.("Assessment expiry date must be in the future.", true);
-        return;
-      }
-    }
     if (targetStatus === "published") {
+      if (form.expires_at) {
+        const expDate = new Date(form.expires_at);
+        if (isNaN(expDate.getTime()) || expDate <= new Date()) {
+          const msg = "Assessment expiry date must be in the future.";
+          setBuilderError(msg);
+          onFeedback?.(msg, true);
+          return;
+        }
+      }
       if (selectedQuestions.length < 1) {
-        onFeedback?.("Select at least 1 MCQ question from the Question Bank before publishing.", true);
+        const msg = "Select at least 1 MCQ question from the Question Bank before publishing.";
+        setBuilderError(msg);
+        onFeedback?.(msg, true);
         return;
       }
       if (passMarks >= totalMarks) {
-        onFeedback?.(
-          `Passing marks (${passMarks}) must be strictly less than total marks (${totalMarks}) because candidates must score strictly greater than passing marks to qualify.`,
-          true
-        );
+        const msg = `Passing marks (${passMarks}) must be strictly less than total marks (${totalMarks}) because candidates must score strictly greater than passing marks to qualify.`;
+        setBuilderError(msg);
+        onFeedback?.(msg, true);
         return;
       }
-      if (missingJobSkills.length > 0) {
-        const proceed = window.confirm(
-          `This assessment does not cover ${missingJobSkills.length} required skill(s): ${missingJobSkills.join(", ")}. Do you want to publish anyway?`
-        );
-        if (!proceed) return;
+      if (missingJobSkills.length > 0 && !skillWarningDismissed) {
+        let proceed = false;
+        try {
+          proceed = window.confirm(
+            `This assessment does not cover ${missingJobSkills.length} required skill(s): ${missingJobSkills.join(", ")}. Do you want to publish anyway?`
+          );
+        } catch {
+          proceed = true;
+        }
+        if (!proceed) {
+          setSkillWarningDismissed(true);
+          const msg = `Assessment not published: Required skill(s) not covered: ${missingJobSkills.join(", ")}. Add relevant questions or click "Publish Assessment" again to proceed anyway.`;
+          setBuilderError(msg);
+          onFeedback?.(msg, true);
+          return;
+        }
       }
     }
 
     setSaving(true);
+    setBuilderError("");
     try {
       const payload = {
         job_id: Number(form.job_id),
@@ -431,7 +519,7 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
         instructions: form.instructions.trim() || DEFAULT_INSTRUCTIONS,
         duration_minutes: dur,
         passing_marks: passMarks,
-        expires_at: form.expires_at ? new Date(form.expires_at).toISOString() : null,
+        expires_at: toUtcIsoString(form.expires_at),
         question_ids: selectedQuestions.map((q) => q.id),
         status: targetStatus,
       };
@@ -448,9 +536,13 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
       );
       setShowBuilder(false);
       setEditingId(null);
+      setBuilderError("");
+      setSkillWarningDismissed(false);
       await loadAssessments();
     } catch (requestError) {
-      onFeedback?.(await parseApiError(requestError, "Unable to save assessment."), true);
+      const errMsg = await parseApiError(requestError, "Unable to save assessment.");
+      setBuilderError(errMsg);
+      onFeedback?.(errMsg, true);
     } finally {
       setSaving(false);
     }
@@ -492,7 +584,7 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
           <button type="button" className="button button-small" disabled={!eligibleJobs.length} onClick={startNewAssessment}>
             + Create Assessment
           </button>
-          <button type="button" className="button button-small button-secondary" disabled={!eligibleJobs.length} onClick={startNewVideoAssessment} style={{ border: "1px solid #3b82f6", color: "#2563eb", fontWeight: "600" }}>
+          <button type="button" className="button button-small button-secondary" disabled={!eligibleJobs.length} onClick={startNewVideoAssessment} style={{ fontWeight: "600" }}>
             🎥 + Video Assessment
           </button>
         </div>
@@ -515,7 +607,7 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
               <button type="button" className="button button-secondary button-small" onClick={() => setShowPreview((p) => !p)}>
                 {showPreview ? "Back to Builder" : `Preview Assessment (${totalQuestions})`}
               </button>
-              <button type="button" className="button button-secondary button-small" onClick={() => setShowBuilder(false)}>
+              <button type="button" className="button button-secondary button-small" onClick={() => { setShowBuilder(false); setBuilderError(""); }}>
                 Close
               </button>
             </div>
@@ -556,7 +648,62 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
                   <input type="number" min="0" placeholder="Passing Marks" value={form.passing_marks} onChange={(e) => setForm({ ...form, passing_marks: e.target.value })} />
                   <small className="small-meta">Candidate must score strictly &gt; {form.passing_marks || 0} marks to pass.</small>
                 </div>
-                <input type="datetime-local" aria-label="Assessment Expiry Date" value={form.expires_at} onChange={(e) => setForm({ ...form, expires_at: e.target.value })} />
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                  <label htmlFor="assessment-expires-at" className="small-meta" style={{ fontWeight: 600 }}>
+                    Assessment Expiry Date &amp; Time (Local: {Intl.DateTimeFormat().resolvedOptions().timeZone || "Local Time"})
+                  </label>
+                  <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                    <input
+                      id="assessment-expires-at"
+                      type="datetime-local"
+                      aria-label="Assessment Expiry Date"
+                      value={form.expires_at}
+                      onChange={(e) => setForm({ ...form, expires_at: e.target.value })}
+                      style={{ flex: "1 1 200px" }}
+                    />
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <button
+                        type="button"
+                        className="button button-secondary button-small"
+                        onClick={() => setQuickExpiry(3)}
+                        title="Set expiry to 3 days from now"
+                      >
+                        +3 Days
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-secondary button-small"
+                        onClick={() => setQuickExpiry(7)}
+                        title="Set expiry to 7 days from now"
+                      >
+                        +7 Days
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-secondary button-small"
+                        onClick={() => setQuickExpiry(14)}
+                        title="Set expiry to 14 days from now"
+                      >
+                        +14 Days
+                      </button>
+                      {form.expires_at && (
+                        <button
+                          type="button"
+                          className="button button-small"
+                          onClick={clearExpiry}
+                          title="Clear expiry date"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {form.expires_at && new Date(form.expires_at) <= new Date() && (
+                    <span className="small-meta" style={{ color: "#dc2626", marginTop: "2px" }}>
+                      ⚠️ Notice: Selected expiry date is in the past. Update to a future date before publishing.
+                    </span>
+                  )}
+                </div>
                 <input placeholder="Short description (optional)" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
                 <textarea className="full-width" placeholder="Candidate test instructions" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} />
               </div>
@@ -651,7 +798,14 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
                   </div>
                   <div className="qb-scroll-list">
                     {bankQuestions.map((q) => {
-                      const added = selectedIds.has(q.id);
+                      const added =
+                        selectedIds.has(q.id) ||
+                        selectedQuestions.some(
+                          (sq) =>
+                            sq.question_text &&
+                            q.question_text &&
+                            sq.question_text.trim().toLowerCase() === q.question_text.trim().toLowerCase()
+                        );
                       return (
                         <div className="qb-select-row" key={q.id}>
                           <div>
@@ -760,32 +914,86 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
                     ))}
                     {!selectedQuestions.length && <p className="small-meta">Select MCQ questions from the Question Bank on the left.</p>}
                   </div>
-                  <div className="card-actions" style={{ marginTop: "14px" }}>
-                    <button type="button" className="button button-secondary" disabled={saving} onClick={() => saveAssessment("draft")}>
-                      Save as Draft
-                    </button>
-                    <button type="button" className="button" disabled={saving} onClick={() => saveAssessment("published")}>
-                      Publish Assessment
-                    </button>
-                  </div>
                 </div>
               </div>
             </>
           )}
+
+          <div className="assessment-builder-sticky-footer" role="region" aria-label="Assessment builder controls">
+            {builderError && (
+              <div className="error builder-error-alert" role="alert" tabIndex={-1}>
+                <strong>Error:</strong> {builderError}
+              </div>
+            )}
+            <div className="builder-footer-content">
+              <div className="builder-footer-summary">
+                <span className="summary-stat">Selected Questions: <strong>{totalQuestions}</strong></span>
+                <span className="summary-stat">Total Marks: <strong>{totalMarks}</strong></span>
+                <span className="summary-stat">Passing Marks: <strong>&gt; {form.passing_marks || 0}</strong></span>
+                {jobSkills.length > 0 && (
+                  <span className="summary-stat">
+                    Skill Coverage: <strong>{coveredJobSkills.length}/{jobSkills.length}</strong>
+                    {missingJobSkills.length > 0 && (
+                      <span className="warning-pill">({missingJobSkills.length} missing)</span>
+                    )}
+                  </span>
+                )}
+              </div>
+              <div className="card-actions builder-actions">
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={saving}
+                  onClick={() => saveAssessment("draft")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      saveAssessment("draft");
+                    }
+                  }}
+                  aria-label="Save as Draft"
+                >
+                  {saving ? "Saving Draft..." : "Save as Draft"}
+                </button>
+                <button
+                  type="button"
+                  className="button button-publish-assessment"
+                  disabled={saving}
+                  onClick={() => saveAssessment("published")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      saveAssessment("published");
+                    }
+                  }}
+                  aria-busy={saving}
+                  aria-label="Publish Assessment"
+                >
+                  {saving ? "Publishing Assessment..." : "Publish Assessment"}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
       {showVideoBuilder && (
-        <div className="assessment-builder subpanel" style={{ marginBottom: "20px", border: "2px solid #3b82f6", borderRadius: "12px", padding: "16px", background: "#f8fafc" }}>
+        <div className="assessment-builder subpanel" style={{ marginBottom: "20px", border: "1px solid color-mix(in srgb, var(--primary) 24%, var(--border))", borderRadius: "16px", padding: "18px", background: "var(--surface-alt)" }}>
           <div className="section-heading">
             <div>
-              <span className="eyebrow" style={{ color: "#2563eb" }}>Asynchronous Video Interview</span>
+              <span className="eyebrow" style={{ color: "var(--primary-dark)" }}>Asynchronous Video Interview</span>
               <h3>Create Video Assessment</h3>
             </div>
-            <button type="button" className="button button-secondary button-small" onClick={() => setShowVideoBuilder(false)}>
+            <button type="button" className="button button-secondary button-small" onClick={() => { setShowVideoBuilder(false); setVideoError(""); }}>
               Close ✕
             </button>
           </div>
+
+          {videoError && (
+            <div className="error builder-error-alert" role="alert" style={{ marginBottom: "14px" }}>
+              <strong>Error:</strong> {videoError}
+            </div>
+          )}
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "12px", marginTop: "12px" }}>
             <label className="resume-selector">
@@ -905,16 +1113,19 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
               className="button button-secondary"
               disabled={savingVideo}
               onClick={() => saveVideoAssessment("draft")}
+              aria-label="Save as Draft"
             >
-              Save as Draft
+              {savingVideo ? "Saving Draft..." : "Save as Draft"}
             </button>
             <button
               type="button"
               className="button"
               disabled={savingVideo}
               onClick={() => saveVideoAssessment("published")}
+              aria-busy={savingVideo}
+              aria-label="Publish Video Assessment"
             >
-              {savingVideo ? "Saving..." : "Publish Video Assessment"}
+              {savingVideo ? "Publishing Video Assessment..." : "Publish Video Assessment"}
             </button>
           </div>
         </div>
@@ -950,12 +1161,12 @@ export default function RecruiterAssessments({ jobs = [], onAssessmentsChanged, 
                 </div>
                 <div className="badge-row">
                   <span className={`status-badge ${item.status === "published" ? "status-badge-success" : "status-badge-neutral"}`}>
-                    {item.status.toUpperCase()}
+                    {(item.status || "draft").toUpperCase()}
                   </span>
                 </div>
               </div>
               <div className="card-actions">
-                {item.assignments_count === 0 && (
+                {(item.assignments_count || 0) === 0 && (
                   <button type="button" className="button button-secondary button-small" onClick={() => editAssessment(item)}>
                     Edit / Reorder Questions
                   </button>

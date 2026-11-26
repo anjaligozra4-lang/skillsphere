@@ -1,5 +1,5 @@
 ﻿import { useCallback, useEffect, useState } from "react";
-import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import api from "./api";
 import { useAuth } from "./AuthContext";
 import AdminInterviewsAndNotifications from "./components/AdminInterviewsAndNotifications";
@@ -7,6 +7,7 @@ import AdminQuestionBank from "./components/AdminQuestionBank";
 import ApplicantProfileModal from "./components/ApplicantProfileModal";
 import AssessmentPortal from "./components/AssessmentPortal";
 import AssignAssessmentModal from "./components/AssignAssessmentModal";
+import CandidateChatbot from "./components/CandidateChatbot";
 import DecisionActionModal from "./components/DecisionActionModal";
 import InterviewModal from "./components/InterviewModal";
 import LiveInterviewRoom from "./components/LiveInterviewRoom";
@@ -14,6 +15,25 @@ import RecruiterAssessmentResults from "./components/RecruiterAssessmentResults"
 import RecruiterAssessments from "./components/RecruiterAssessments";
 import RecruiterInterviews from "./components/RecruiterInterviews";
 import VideoAssessmentPortal from "./components/VideoAssessmentPortal";
+import SupportCenter from "./components/SupportCenter";
+import AdminSupportManagement from "./components/AdminSupportManagement";
+import NotificationCenter from "./components/NotificationCenter";
+import ResumeStudio from "./components/ResumeStudio";
+import CandidateResumeSync, { uploadValues } from "./components/CandidateResumeSync";
+import CameraProctoringModal from "./components/CameraProctoringModal";
+import ProctoringEvidenceModal from "./components/ProctoringEvidenceModal";
+import ScorecardModal from "./components/ScorecardModal";
+import OffersAndJoiningModal from "./components/OffersAndJoiningModal";
+import SmartHiringPipeline from "./components/SmartHiringPipeline";
+import Candidate360Modal from "./components/Candidate360Modal";
+import AiHiringCopilot from "./components/AiHiringCopilot";
+import RecruiterTasks from "./components/RecruiterTasks";
+import TalentPool from "./components/TalentPool";
+import RecruitmentAnalytics from "./components/RecruitmentAnalytics";
+import DemoDataManagement from "./components/DemoDataManagement";
+import QAScreenRecorder from "./components/QAScreenRecorder";
+import DataClassificationAnalyzer from "./components/DataClassificationAnalyzer";
+import LandingPage from "./components/LandingPage";
 import {
   APPLICATION_STATUS_OPTIONS,
   displayValue,
@@ -37,23 +57,112 @@ const ALLOWED_RESUME_MIME_TYPES = new Set([
 ]);
 
 function Navbar() {
-  const { token, role, logout } = useAuth();
+  const { token, role, fullName, logout } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [theme, setTheme] = useState(() => localStorage.getItem("skillsphere_theme") || "light");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("skillsphere_theme", theme);
   }, [theme]);
 
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname, location.hash]);
+
+  const handleSectionClick = (e, sectionId) => {
+    e.preventDefault();
+    setMobileMenuOpen(false);
+    if (location.pathname === "/") {
+      const elem = document.getElementById(sectionId);
+      if (elem) {
+        elem.scrollIntoView({ behavior: "smooth" });
+        window.history.pushState(null, "", `#${sectionId}`);
+      }
+    } else {
+      navigate(`/#${sectionId}`);
+    }
+  };
+
   return (
     <nav className="navbar">
-      <Link className="brand" to="/">SkillSphere</Link>
+      <div className="navbar-brand-group">
+        <Link className="brand" to="/">SkillSphere</Link>
+        {token && role === "recruiter" && (
+          <span className="navbar-workspace-badge">
+            <span className="workspace-badge-dot" aria-hidden="true" />
+            Recruiter Workspace
+          </span>
+        )}
+      </div>
+
+      {/* Section Navigation Links for Landing Page Sections */}
+      <div className="navbar-section-links" aria-label="Page sections">
+        <a
+          href="#how-it-works"
+          className="navbar-section-link"
+          onClick={(e) => handleSectionClick(e, "how-it-works")}
+        >
+          How It Works
+        </a>
+        <a
+          href="#job-seekers"
+          className="navbar-section-link"
+          onClick={(e) => handleSectionClick(e, "job-seekers")}
+        >
+          Job Seekers
+        </a>
+        <a
+          href="#employers"
+          className="navbar-section-link"
+          onClick={(e) => handleSectionClick(e, "employers")}
+        >
+          Employers
+        </a>
+        <a
+          href="#smart-matching"
+          className="navbar-section-link"
+          onClick={(e) => handleSectionClick(e, "smart-matching")}
+        >
+          Smart Matching
+        </a>
+        <a
+          href="#assessments-interviews"
+          className="navbar-section-link"
+          onClick={(e) => handleSectionClick(e, "assessments-interviews")}
+        >
+          Assessments
+        </a>
+        <a
+          href="#why-skillsphere"
+          className="navbar-section-link"
+          onClick={(e) => handleSectionClick(e, "why-skillsphere")}
+        >
+          Why SkillSphere
+        </a>
+      </div>
+
       <div className="nav-links">
-        <Link to="/jobs">Find Jobs</Link>
-        {!token && <Link to="/recruiter/login">For Employers</Link>}
-        {!token && <Link to="/login">Log In</Link>}
-        {!token && <Link className="button button-small" to="/register">Create Account</Link>}
-        {token && <Link to={`/${role}`}>Dashboard</Link>}
+        <Link to="/jobs" className="nav-link-desktop">Find Jobs</Link>
+        {!token && <Link to="/recruiter/login" className="nav-link-desktop">For Employers</Link>}
+        {!token && <Link to="/login" className="nav-link-desktop">Log In</Link>}
+        {!token && <Link className="button button-small nav-link-desktop" to="/register">Create Account</Link>}
+        {token && <Link to={`/${role}`} className="nav-link-desktop">Dashboard</Link>}
+        {token && <Link to="/support" className="nav-link-desktop">Support</Link>}
+        {token && <NotificationCenter onNavigate={(link) => {
+          if (link.startsWith("/")) navigate(link);
+          else window.location.hash = link;
+        }} />}
+        {token && role === "recruiter" && (
+          <div className="navbar-user-chip" title={fullName || "Recruiter"}>
+            <span className="user-chip-avatar" aria-hidden="true">
+              {(fullName || "R").slice(0, 1).toUpperCase()}
+            </span>
+            <span className="user-chip-name">{fullName || "Recruiter"}</span>
+          </div>
+        )}
         <button
           className="theme-toggle"
           type="button"
@@ -62,43 +171,126 @@ function Navbar() {
         >
           {theme === "light" ? "\u263E" : "\u2600"}
         </button>
-        {token && <button className="button button-small" onClick={logout}>Log Out</button>}
-      </div>
-    </nav>
-  );
-}
+        {token && <button className="button button-small nav-link-desktop" onClick={logout}>Log Out</button>}
 
-function LandingPage() {
-  return (
-    <main>
-      <section className="hero">
-        <div className="hero-copy">
-          <span className="eyebrow">Careers made clearer</span>
-          <h1>Discover roles that match your skills.</h1>
-          <p>Explore opportunities and get transparent resume-to-job skill insights.</p>
-          <div className="hero-actions">
-            <Link className="button" to="/jobs">Explore Jobs</Link>
-            <Link className="button button-secondary" to="/register">Join SkillSphere</Link>
-            <Link className="button button-secondary" to="/recruiter/login">For Employers</Link>
-          </div>
+        {/* Mobile menu toggle */}
+        <button
+          type="button"
+          className="mobile-menu-btn"
+          aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+          onClick={() => setMobileMenuOpen((prev) => !prev)}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            {mobileMenuOpen ? (
+              <>
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </>
+            ) : (
+              <>
+                <line x1="3" y1="12" x2="21" y2="12"/>
+                <line x1="3" y1="6" x2="21" y2="6"/>
+                <line x1="3" y1="18" x2="21" y2="18"/>
+              </>
+            )}
+          </svg>
+        </button>
+      </div>
+
+      {/* Mobile menu dropdown */}
+      {mobileMenuOpen && (
+        <div className="mobile-menu-dropdown">
+          {token && (
+            <div className="mobile-menu-user-row">
+              <span className="user-chip-avatar">{(fullName || "U").slice(0, 1).toUpperCase()}</span>
+              <div className="mobile-user-details">
+                <strong>{fullName || "Account"}</strong>
+                <span>{role === "recruiter" ? "Recruiter Workspace" : role === "admin" ? "Platform Admin" : "Candidate"}</span>
+              </div>
+            </div>
+          )}
+          <a
+            href="#how-it-works"
+            className="mobile-nav-link"
+            onClick={(e) => handleSectionClick(e, "how-it-works")}
+          >
+            How It Works
+          </a>
+          <a
+            href="#job-seekers"
+            className="mobile-nav-link"
+            onClick={(e) => handleSectionClick(e, "job-seekers")}
+          >
+            For Job Seekers
+          </a>
+          <a
+            href="#employers"
+            className="mobile-nav-link"
+            onClick={(e) => handleSectionClick(e, "employers")}
+          >
+            For Employers
+          </a>
+          <a
+            href="#smart-matching"
+            className="mobile-nav-link"
+            onClick={(e) => handleSectionClick(e, "smart-matching")}
+          >
+            Smart Skill Matching
+          </a>
+          <a
+            href="#assessments-interviews"
+            className="mobile-nav-link"
+            onClick={(e) => handleSectionClick(e, "assessments-interviews")}
+          >
+            Assessments & Interviews
+          </a>
+          <a
+            href="#why-skillsphere"
+            className="mobile-nav-link"
+            onClick={(e) => handleSectionClick(e, "why-skillsphere")}
+          >
+            Why SkillSphere
+          </a>
+          <div className="mobile-menu-divider" />
+          <Link to="/jobs" className="mobile-nav-link" onClick={() => setMobileMenuOpen(false)}>
+            Find Jobs
+          </Link>
+          {!token && (
+            <>
+              <Link to="/recruiter/login" className="mobile-nav-link" onClick={() => setMobileMenuOpen(false)}>
+                For Employers (Login)
+              </Link>
+              <Link to="/login" className="mobile-nav-link" onClick={() => setMobileMenuOpen(false)}>
+                Candidate Sign In
+              </Link>
+              <Link to="/register" className="button button-small" onClick={() => setMobileMenuOpen(false)}>
+                Create Account
+              </Link>
+            </>
+          )}
+          {token && (
+            <>
+              <Link to={`/${role}`} className="mobile-nav-link" onClick={() => setMobileMenuOpen(false)}>
+                Dashboard
+              </Link>
+              <Link to="/support" className="mobile-nav-link" onClick={() => setMobileMenuOpen(false)}>
+                Support
+              </Link>
+              <button
+                type="button"
+                className="button button-small"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  logout();
+                }}
+              >
+                Log Out
+              </button>
+            </>
+          )}
         </div>
-        <div className="hero-card">
-          <div className="hero-card-header">
-            <span>Skill match overview</span>
-            <strong>92%</strong>
-          </div>
-          <div className="match-track"><span /></div>
-          <div className="feature-row">
-            <div className="feature-icon">01</div>
-            <div><strong>One profile</strong><span>Multiple opportunities</span></div>
-          </div>
-          <div className="feature-row">
-            <div className="feature-icon">02</div>
-            <div><strong>Clear matching</strong><span>Matched and missing skills</span></div>
-          </div>
-        </div>
-      </section>
-    </main>
+      )}
+    </nav>
   );
 }
 
@@ -107,29 +299,74 @@ function AuthPage({ register = false, adminLogin = false, recruiterLogin = false
   const [searchParams] = useSearchParams();
   const nextPath = searchParams.get("next");
   const urlRole = searchParams.get("role");
-  const defaultRole = urlRole === "recruiter" ? "recruiter" : "candidate";
+  const initialRole = adminLogin
+    ? "admin"
+    : recruiterLogin
+    ? "recruiter"
+    : urlRole === "recruiter"
+    ? "recruiter"
+    : urlRole === "admin"
+    ? "admin"
+    : "candidate";
   const { loginSession, logout } = useAuth();
-  const [form, setForm] = useState({ full_name: "", email: "", password: "", role: defaultRole });
+  const [selectedRoleTab, setSelectedRoleTab] = useState(initialRole);
+  const [form, setForm] = useState({
+    full_name: "",
+    email: "",
+    password: "",
+    role: initialRole === "recruiter" ? "recruiter" : "candidate",
+  });
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showResetHelp, setShowResetHelp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (urlRole === "recruiter" && register) {
-      setForm((prev) => ({ ...prev, role: "recruiter" }));
+    if (adminLogin) {
+      setSelectedRoleTab("admin");
+    } else if (recruiterLogin) {
+      setSelectedRoleTab("recruiter");
+      if (register) {
+        setForm((prev) => ({ ...prev, role: "recruiter" }));
+      }
+    } else if (urlRole === "recruiter") {
+      setSelectedRoleTab("recruiter");
+      if (register) {
+        setForm((prev) => ({ ...prev, role: "recruiter" }));
+      }
+    } else if (urlRole === "admin") {
+      setSelectedRoleTab("admin");
     }
-  }, [urlRole, register]);
+  }, [adminLogin, recruiterLogin, urlRole, register]);
+
+  const handleRoleSelect = (roleKey) => {
+    setSelectedRoleTab(roleKey);
+    setError("");
+    if (register) {
+      if (roleKey === "candidate" || roleKey === "recruiter") {
+        setForm((prev) => ({ ...prev, role: roleKey }));
+      }
+    }
+  };
 
   const completeSession = async (data) => {
-    if (adminLogin && data.role !== "admin") {
+    if (selectedRoleTab === "admin" && data.role !== "admin") {
       logout();
       setError("This account does not have administrator access.");
       return;
     }
-    if (recruiterLogin && data.role !== "recruiter") {
+    if (selectedRoleTab === "recruiter" && data.role !== "recruiter") {
       logout();
       setError("This account does not have recruiter access. Please sign in via the standard login.");
+      return;
+    }
+    if (selectedRoleTab === "candidate" && data.role !== "candidate") {
+      logout();
+      if (data.role === "recruiter") {
+        setError("This account does not have candidate access. Please sign in via the recruiter login.");
+      } else {
+        setError("This account does not have candidate access. Please sign in via the administrator login.");
+      }
       return;
     }
     loginSession(data);
@@ -142,11 +379,19 @@ function AuthPage({ register = false, adminLogin = false, recruiterLogin = false
 
   const submit = async (event) => {
     event.preventDefault();
+    if (register && selectedRoleTab === "admin") {
+      setError("Administrator access is restricted. Public admin registration is disabled.");
+      return;
+    }
     setError("");
     setSubmitting(true);
     try {
       if (register) {
-        await api.post("/api/auth/register", form);
+        const payload = {
+          ...form,
+          role: form.role === "recruiter" ? "recruiter" : "candidate",
+        };
+        await api.post("/api/auth/register", payload);
       }
       const response = await api.post("/api/auth/login", { email: form.email, password: form.password });
       await completeSession(response.data);
@@ -157,59 +402,68 @@ function AuthPage({ register = false, adminLogin = false, recruiterLogin = false
     }
   };
 
-  const isRecruiterContext = recruiterLogin || (register && form.role === "recruiter");
+  const isRecruiterContext = selectedRoleTab === "recruiter";
+  const isAdminContext = selectedRoleTab === "admin";
 
   const brandHeadline = register
-    ? form.role === "recruiter"
+    ? selectedRoleTab === "admin"
+      ? "Restricted platform administration."
+      : selectedRoleTab === "recruiter"
       ? "Hire top talent with transparent AI skill verification."
       : "Build the profile recruiters remember."
-    : adminLogin
+    : selectedRoleTab === "admin"
     ? "Manage the SkillSphere platform."
-    : recruiterLogin
+    : selectedRoleTab === "recruiter"
     ? "Hire top talent with transparent AI skill verification."
     : "Turn your skills into opportunities.";
 
   const brandDescription = register
-    ? form.role === "recruiter"
+    ? selectedRoleTab === "admin"
+      ? "Platform administrator accounts are managed by system administrators. Public self-registration is strictly disabled."
+      : selectedRoleTab === "recruiter"
       ? "Create your employer account to post openings, review AI-matched candidates, evaluate assessments, and schedule interviews."
       : "Create your career profile, upload a resume, and discover roles tailored to your strengths."
-    : adminLogin
+    : selectedRoleTab === "admin"
     ? "Sign in with the administrator account configured for this platform."
-    : recruiterLogin
+    : selectedRoleTab === "recruiter"
     ? "Sign in to manage job postings, review applicants, evaluate AI skill matches, and schedule candidate interviews."
     : "Sign in to manage applications, explore matching jobs, and move your career forward.";
 
   const eyebrowText = register
-    ? form.role === "recruiter"
+    ? selectedRoleTab === "admin"
+      ? "Access control"
+      : selectedRoleTab === "recruiter"
       ? "Employer registration"
       : "Create your profile"
-    : adminLogin
+    : selectedRoleTab === "admin"
     ? "Platform administration"
-    : recruiterLogin
+    : selectedRoleTab === "recruiter"
     ? "Employer & recruiter portal"
-    : "Welcome back";
+    : "Job seeker portal";
 
   const formTitle = register
-    ? form.role === "recruiter"
+    ? selectedRoleTab === "admin"
+      ? "Administrator Access"
+      : selectedRoleTab === "recruiter"
       ? "Create Employer Account"
       : "Join SkillSphere"
-    : adminLogin
+    : selectedRoleTab === "admin"
     ? "Administrator Login"
-    : recruiterLogin
-    ? "Recruiter Login"
-    : "Log in";
+    : selectedRoleTab === "recruiter"
+    ? "Welcome back, Recruiter"
+    : "Welcome back";
 
   const submitButtonText = submitting
     ? "Please wait..."
     : register
-    ? form.role === "recruiter"
+    ? selectedRoleTab === "recruiter"
       ? "Create Employer Account"
       : "Create Account"
-    : adminLogin
+    : selectedRoleTab === "admin"
     ? "Log in as Administrator"
-    : recruiterLogin
+    : selectedRoleTab === "recruiter"
     ? "Log in as Recruiter"
-    : "Log In";
+    : "Log in as Candidate";
 
   return (
     <main className="auth-page">
@@ -218,7 +472,7 @@ function AuthPage({ register = false, adminLogin = false, recruiterLogin = false
           <Link className="auth-brand" to="/">SkillSphere</Link>
           <div>
             <span className="auth-kicker">
-              {isRecruiterContext ? "Skill-first hiring platform" : adminLogin ? "Platform management" : "Your career, clearly mapped"}
+              {isAdminContext ? "Platform governance" : isRecruiterContext ? "Skill-first hiring platform" : "Your career, clearly mapped"}
             </span>
             <h2>{brandHeadline}</h2>
             <p>{brandDescription}</p>
@@ -229,56 +483,279 @@ function AuthPage({ register = false, adminLogin = false, recruiterLogin = false
           </div>
         </div>
         <form className="auth-card" onSubmit={submit}>
-            <span className="eyebrow">{eyebrowText}</span>
-            <h1>{formTitle}</h1>
-            {register && <input required minLength="2" placeholder="Full name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />}
-            <input required type="email" placeholder="Email address" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-            <div className="password-field">
-              <input required minLength="8" type={showPassword ? "text" : "password"} placeholder="Password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-              <button className="password-toggle" type="button" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword((visible) => !visible)}>
-                {showPassword ? "Hide" : "Show"}
+          <span className="eyebrow">{eyebrowText}</span>
+          <h1>{formTitle}</h1>
+          {!register && selectedRoleTab === "recruiter" && (
+            <h2 className="sr-only">Recruiter Login</h2>
+          )}
+          <p className="auth-subtitle">
+            {register
+              ? selectedRoleTab === "admin"
+                ? "Administrative access is restricted to verified platform operators."
+                : selectedRoleTab === "recruiter"
+                ? "Register your organization to post positions and connect with top candidates."
+                : "Create your career profile and discover roles tailored to your strengths."
+              : selectedRoleTab === "admin"
+              ? "Sign in to platform governance."
+              : selectedRoleTab === "recruiter"
+              ? "Sign in to your employer portal."
+              : "Sign in to your candidate account."}
+          </p>
+
+          {register ? (
+            <div
+              className="registration-role-selector"
+              role="tablist"
+              aria-label="Select registration role"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedRoleTab === "candidate"}
+                className={`role-select-card ${selectedRoleTab === "candidate" ? "is-active" : ""}`}
+                onClick={() => handleRoleSelect("candidate")}
+              >
+                <div className="role-card-top">
+                  <span className="role-card-icon candidate-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                      <circle cx="12" cy="7" r="4" />
+                    </svg>
+                  </span>
+                  {selectedRoleTab === "candidate" && <span className="role-active-badge">Active</span>}
+                </div>
+                <span className="role-card-title">Candidate / Job Seeker</span>
+                <span className="role-card-desc">Find matched jobs & AI insights</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedRoleTab === "recruiter"}
+                className={`role-select-card ${selectedRoleTab === "recruiter" ? "is-active" : ""}`}
+                onClick={() => handleRoleSelect("recruiter")}
+              >
+                <div className="role-card-top">
+                  <span className="role-card-icon recruiter-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="2" y="7" width="20" height="14" rx="2" ry="2" />
+                      <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
+                    </svg>
+                  </span>
+                  {selectedRoleTab === "recruiter" && <span className="role-active-badge">Active</span>}
+                </div>
+                <span className="role-card-title">Recruiter / Employer</span>
+                <span className="role-card-desc">Post jobs & evaluate talent</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedRoleTab === "admin"}
+                className={`role-select-card role-select-card-admin ${selectedRoleTab === "admin" ? "is-active" : ""}`}
+                onClick={() => handleRoleSelect("admin")}
+              >
+                <div className="role-card-top">
+                  <span className="role-card-icon admin-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                  </span>
+                  <span className="role-restricted-badge">Restricted</span>
+                </div>
+                <span className="role-card-title">Administrator</span>
+                <span className="role-card-desc">Restricted platform control</span>
               </button>
             </div>
-            {register && (
-              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-                <option value="candidate">Job Seeker</option>
-                <option value="recruiter">Recruiter</option>
-              </select>
-            )}
-            {error && <p className="error" role="alert">{error}</p>}
-            {!register && (
-              <div className="forgot-password-row">
-                <button className="text-button" type="button" onClick={() => setShowResetHelp((visible) => !visible)}>Forgot password?</button>
+          ) : (
+            <div
+              className="login-segmented-selector"
+              role="tablist"
+              aria-label="Select login role"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedRoleTab === "candidate"}
+                className={`segmented-tab-btn ${selectedRoleTab === "candidate" ? "is-selected" : ""}`}
+                onClick={() => handleRoleSelect("candidate")}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
+                <span>Candidate</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedRoleTab === "recruiter"}
+                className={`segmented-tab-btn ${selectedRoleTab === "recruiter" ? "is-selected" : ""}`}
+                onClick={() => handleRoleSelect("recruiter")}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="2" y="7" width="20" height="14" rx="2" ry="2" />
+                  <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
+                </svg>
+                <span>Recruiter</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedRoleTab === "admin"}
+                className={`segmented-tab-btn segmented-tab-admin ${selectedRoleTab === "admin" ? "is-selected" : ""}`}
+                onClick={() => handleRoleSelect("admin")}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+                <span>Admin</span>
+              </button>
+            </div>
+          )}
+
+          {register && (
+            <select
+              className="sr-only"
+              aria-label="Account role"
+              value={form.role}
+              onChange={(e) => handleRoleSelect(e.target.value)}
+            >
+              <option value="candidate">Job Seeker</option>
+              <option value="recruiter">Recruiter</option>
+            </select>
+          )}
+
+          {register && selectedRoleTab === "admin" ? (
+            <div className="admin-restricted-panel" role="region" aria-label="Administrator access restricted">
+              <div className="admin-restricted-icon-box" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
               </div>
-            )}
-            {showResetHelp && <p className="reset-help">Contact your SkillSphere administrator with your registered email address to reset your password securely.</p>}
-            <button className="button" type="submit" disabled={submitting}>{submitButtonText}</button>
-            <Link to={register ? "/login" : adminLogin || recruiterLogin ? "/login" : "/register"}>
-              {register ? "Already have an account? Log in" : adminLogin || recruiterLogin ? "Return to job seeker login" : "New here? Create an account"}
-            </Link>
-            {!register && !adminLogin && !recruiterLogin && (
-              <div className="auth-alternate-links">
-                <Link to="/recruiter/login">Employer / Recruiter login</Link>
-                <Link to="/admin/login">Administrator login</Link>
+              <h2 className="admin-restricted-heading">Administrator access is restricted.</h2>
+              <p className="admin-restricted-sub">Admin accounts are provisioned securely by the platform operator.</p>
+              <p className="admin-restricted-notice">
+                Public registration for administrator accounts is disabled to safeguard system integrity and candidate privacy. If you have been provisioned administrative access, please proceed directly to the administrator sign-in portal.
+              </p>
+              <div className="admin-restricted-actions">
+                <Link to="/admin/login" className="button button-admin-login">
+                  Proceed to Administrator Login &rarr;
+                </Link>
+                <div className="restricted-back-links">
+                  <span>Need a public account?</span>
+                  <button type="button" onClick={() => handleRoleSelect("candidate")}>Candidate / Job Seeker</button>
+                  <span>&bull;</span>
+                  <button type="button" onClick={() => handleRoleSelect("recruiter")}>Recruiter / Employer</button>
+                </div>
               </div>
-            )}
-            {recruiterLogin && (
-              <div className="auth-alternate-links">
-                <Link to="/register?role=recruiter">New employer? Create a recruiter account</Link>
-                <Link to="/admin/login">Administrator login</Link>
+            </div>
+          ) : (
+            <>
+              {register && (
+                <input
+                  required
+                  minLength="2"
+                  placeholder="Full name"
+                  value={form.full_name}
+                  onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+                />
+              )}
+              <input
+                required
+                type="email"
+                placeholder="Email address"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
+              <div className="password-field">
+                <input
+                  required
+                  minLength="8"
+                  type={showPassword ? "text" : "password"}
+                  placeholder="Password"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                />
+                <button
+                  className="password-toggle"
+                  type="button"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  onClick={() => setShowPassword((visible) => !visible)}
+                >
+                  {showPassword ? "Hide" : "Show"}
+                </button>
               </div>
-            )}
-            {adminLogin && (
-              <div className="auth-alternate-links">
-                <Link to="/recruiter/login">Recruiter login</Link>
-              </div>
-            )}
-            {register && form.role === "recruiter" && (
-              <p className="reset-help">Recruiters can create and post jobs once their company profile is registered.</p>
-            )}
-            {register && form.role !== "recruiter" && (
-              <p className="reset-help">Administrator accounts are provisioned by the platform operator; public admin signup is disabled.</p>
-            )}
+
+              {error && <p className="error" role="alert">{error}</p>}
+
+              {!register && (
+                <div className="forgot-password-row">
+                  <button className="text-button" type="button" onClick={() => setShowResetHelp((visible) => !visible)}>
+                    Forgot password?
+                  </button>
+                </div>
+              )}
+              {showResetHelp && (
+                <p className="reset-help">
+                  Contact your SkillSphere administrator with your registered email address to reset your password securely.
+                </p>
+              )}
+
+              <button
+                className={`button ${!register && selectedRoleTab === "admin" ? "button-admin-theme" : ""}`}
+                type="submit"
+                disabled={submitting}
+              >
+                {submitButtonText}
+              </button>
+            </>
+          )}
+
+          {register ? (
+            <>
+              <Link to="/login">Already have an account? Log in</Link>
+              {selectedRoleTab === "recruiter" && (
+                <p className="reset-help">Recruiters can create and post jobs once their company profile is registered.</p>
+              )}
+              {selectedRoleTab === "candidate" && (
+                <p className="reset-help">Administrator accounts are provisioned by the platform operator; public admin signup is disabled.</p>
+              )}
+            </>
+          ) : (
+            <>
+              {selectedRoleTab === "candidate" && (
+                <Link to="/register">New here? Create an account</Link>
+              )}
+              {selectedRoleTab === "recruiter" && (
+                <>
+                  <Link to="/register?role=recruiter">New employer? Create a recruiter account</Link>
+                  <div className="auth-alternate-links">
+                    <Link to="/login" onClick={(e) => { e.preventDefault(); handleRoleSelect("candidate"); }}>
+                      Job seeker login
+                    </Link>
+                  </div>
+                </>
+              )}
+              {selectedRoleTab === "admin" && (
+                <>
+                  <div className="auth-alternate-links">
+                    <Link to="/login" onClick={(e) => { e.preventDefault(); handleRoleSelect("candidate"); }}>
+                      Return to job seeker login
+                    </Link>
+                  </div>
+                  <p className="reset-help">
+                    Administrator accounts are provisioned securely by the platform operator; public admin registration is disabled.
+                  </p>
+                </>
+              )}
+            </>
+          )}
         </form>
       </section>
     </main>
@@ -434,7 +911,7 @@ function JobsPage() {
   };
 
   return (
-    <main className="page-content">
+    <main className="page-content jobs-page">
       <div className="page-heading"><div><span className="eyebrow">Opportunities</span><h1>Find your next role</h1></div></div>
       <form className="search-bar" onSubmit={(event) => { event.preventDefault(); loadJobs(1); }}>
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by job title, skill, or location" />
@@ -766,6 +1243,47 @@ function Dashboard({ role }) {
   const [profile, setProfile] = useState(null);
   const [items, setItems] = useState([]);
   const [stats, setStats] = useState(null);
+  const [sidebarCompact, setSidebarCompact] = useState(false);
+  const [openGroups, setOpenGroups] = useState({
+    candCareer: true,
+    candEvaluations: true,
+    candProfile: true,
+    candSupport: true,
+    recHiring: true,
+    recSourcing: true,
+    recAssessments: true,
+    recTools: true,
+    adminOverview: true,
+    adminModeration: true,
+    adminMonitoring: true,
+    adminTools: true,
+  });
+
+  const toggleGroup = (key) => {
+    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const [activeRecruiterSection, setActiveRecruiterSection] = useState(() => {
+    return typeof window !== "undefined" && window.location.hash ? window.location.hash : "#recruiter-overview";
+  });
+  const [activeCandidateSection, setActiveCandidateSection] = useState(() => {
+    return typeof window !== "undefined" && window.location.hash ? window.location.hash : "#candidate-dashboard";
+  });
+  const [activeAdminSection, setActiveAdminSection] = useState(() => {
+    return typeof window !== "undefined" && window.location.hash ? window.location.hash : "#admin-overview";
+  });
+
+  useEffect(() => {
+    const onHashChange = () => {
+      if (window.location.hash) {
+        setActiveRecruiterSection(window.location.hash);
+        setActiveCandidateSection(window.location.hash);
+        setActiveAdminSection(window.location.hash);
+      }
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
   const [adminJobs, setAdminJobs] = useState([]);
   const [adminUsers, setAdminUsers] = useState([]);
   const [adminCompanies, setAdminCompanies] = useState([]);
@@ -787,8 +1305,9 @@ function Dashboard({ role }) {
   const [existingApplication, setExistingApplication] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [profileDraft, setProfileDraft] = useState({
-    contact_email: "", phone: "", headline: "", education: "", experience: "",
-    projects: "", certifications: "", location: "", summary: "", skills: "",
+    full_name: "", contact_email: "", phone: "", headline: "", education: "", experience: "",
+    projects: "", certifications: "", location: "", summary: "", skills: "", languages: "",
+    linkedin_url: "", portfolio_url: "",
   });
   const [resumeFile, setResumeFile] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -818,6 +1337,7 @@ function Dashboard({ role }) {
   const [assignInitialIds, setAssignInitialIds] = useState([]);
   const [resultsRefreshSignal, setResultsRefreshSignal] = useState(0);
   const [candidateInterviews, setCandidateInterviews] = useState([]);
+  const [candidateAssessments, setCandidateAssessments] = useState([]);
   const [decisionModalState, setDecisionModalState] = useState(null);
   const [interviewModalState, setInterviewModalState] = useState(null);
   const [interviewRefreshSignal, setInterviewRefreshSignal] = useState(0);
@@ -826,27 +1346,37 @@ function Dashboard({ role }) {
   const [editingResumeId, setEditingResumeId] = useState(null);
   const [resumeDraft, setResumeDraft] = useState({});
   const [dashboardLoading, setDashboardLoading] = useState(true);
+  const [dashboardZoom, setDashboardZoom] = useState(100);
   const [proctoringEvents, setProctoringEvents] = useState([]);
   const [launchingAssessmentId, setLaunchingAssessmentId] = useState(null);
+
+  // Enterprise transformation state
+  const [selectedCandidate360Id, setSelectedCandidate360Id] = useState(null);
+  const [scorecardModalState, setScorecardModalState] = useState(null);
+  const [proctoringEvidenceModalState, setProctoringEvidenceModalState] = useState(null);
+  const [selectedApplicationIdForOffers, setSelectedApplicationIdForOffers] = useState(null);
 
   const clearFeedback = useCallback(() => {
     setMessage("");
     setErrorMessage("");
   }, []);
 
-  const handleCandidateLaunchAssessment = async (application) => {
-    if (application.assessment_token) {
-      if (application.assessment_type === "video") {
-        navigate(`/video-assessment/${application.assessment_token}`);
+  const handleCandidateLaunchAssessment = async (item) => {
+    const launchToken = item.assessment_token || item.launch_token;
+    const type = item.assessment_type || "mcq";
+    if (launchToken) {
+      if (type === "video") {
+        navigate(`/video-assessment/${launchToken}`);
       } else {
-        navigate(`/assessment/${application.assessment_token}`);
+        navigate(`/assessment/${launchToken}`);
       }
       return;
     }
-    setLaunchingAssessmentId(application.id);
+    const appId = item.application_id || item.id;
+    setLaunchingAssessmentId(item.id || item.assignment_id);
     clearFeedback();
     try {
-      const res = await api.get(`/api/assessments/application/${application.id}/token`);
+      const res = await api.get(`/api/assessments/application/${appId}/token`);
       if (res.data?.token) {
         if (res.data.assessment_type === "video") {
           navigate(`/video-assessment/${res.data.token}`);
@@ -867,15 +1397,45 @@ function Dashboard({ role }) {
     }
   };
 
-  const handleChildFeedback = useCallback((text, isError = false) => {
+  const handleChildFeedback = useCallback((feedback, isError = false) => {
+    if (typeof feedback === "object" && feedback !== null) {
+      if (feedback.error) {
+        setMessage("");
+        setErrorMessage(feedback.error);
+      } else if (feedback.success) {
+        setErrorMessage("");
+        setMessage(feedback.success);
+      }
+      return;
+    }
     if (isError) {
       setMessage("");
-      setErrorMessage(text);
+      setErrorMessage(feedback);
     } else {
       setErrorMessage("");
-      setMessage(text);
+      setMessage(feedback);
     }
   }, []);
+
+  const applyCandidateProfile = (candidate) => {
+    setProfile(candidate);
+    setProfileDraft({
+      full_name: candidate.full_name || "",
+      contact_email: candidate.contact_email || "",
+      phone: sanitizeDisplayText(candidate.phone),
+      headline: sanitizeDisplayText(candidate.headline),
+      education: sanitizeDisplayText(candidate.education),
+      experience: sanitizeDisplayText(candidate.experience),
+      projects: sanitizeDisplayText(candidate.projects),
+      certifications: sanitizeDisplayText(candidate.certifications),
+      location: sanitizeDisplayText(candidate.location),
+      summary: sanitizeDisplayText(candidate.summary),
+      skills: candidate.skills?.join(", ") || "",
+      languages: candidate.languages?.join(", ") || "",
+      linkedin_url: candidate.linkedin_url || "",
+      portfolio_url: candidate.portfolio_url || "",
+    });
+  };
 
   const openRecordingPlayback = async (recordingId) => {
     setRecordingPlaybackLoading(recordingId);
@@ -895,12 +1455,13 @@ function Dashboard({ role }) {
       setDashboardLoading(true);
       try {
         if (role === "candidate") {
-          const [candidate, applications, resumes, savedJobs, interviewsRes] = await Promise.all([
+          const [candidate, applications, resumes, savedJobs, interviewsRes, assessmentsRes] = await Promise.all([
             api.get("/api/candidates/me"),
             api.get("/api/applications/me"),
             api.get("/api/resumes/me"),
             api.get("/api/candidates/saved-jobs"),
             api.get("/api/candidates/interviews").catch(() => ({ data: [] })),
+            api.get("/api/assessments/my").catch(() => ({ data: [] })),
           ]);
           setProfile(candidate.data);
           setItems({
@@ -909,7 +1470,9 @@ function Dashboard({ role }) {
             savedJobs: savedJobs.data,
           });
           setCandidateInterviews(Array.isArray(interviewsRes?.data) ? interviewsRes.data : []);
+          setCandidateAssessments(Array.isArray(assessmentsRes?.data) ? assessmentsRes.data : []);
           setProfileDraft({
+            full_name: candidate.data.full_name || "",
             contact_email: candidate.data.contact_email || "",
             phone: sanitizeDisplayText(candidate.data.phone),
             headline: sanitizeDisplayText(candidate.data.headline),
@@ -920,6 +1483,9 @@ function Dashboard({ role }) {
             location: sanitizeDisplayText(candidate.data.location),
             summary: sanitizeDisplayText(candidate.data.summary),
             skills: candidate.data.skills?.join(", ") || "",
+            languages: candidate.data.languages?.join(", ") || "",
+            linkedin_url: candidate.data.linkedin_url || "",
+            portfolio_url: candidate.data.portfolio_url || "",
           });
         } else if (role === "recruiter") {
           const [jobsRes, recruiterStatsResponse, proctoringEventsResponse, companyRes] = await Promise.all([
@@ -982,6 +1548,7 @@ function Dashboard({ role }) {
         ...profileDraft,
         contact_email: profileDraft.contact_email || null,
         skills: profileDraft.skills.split(",").map((skill) => skill.trim()).filter(Boolean),
+        languages: profileDraft.languages.split(",").map((language) => language.trim()).filter(Boolean),
       });
       const candidate = await api.get("/api/candidates/me");
       setProfile(candidate.data);
@@ -1117,20 +1684,11 @@ function Dashboard({ role }) {
         ...extractedData,
         email: extractedData.email || null,
         skills: extractedData.skills.split(",").map((skill) => skill.trim()).filter(Boolean),
+        languages: extractedData.languages.split(",").map((language) => language.trim()).filter(Boolean),
       };
       await api.patch(`/api/resumes/${resume.id}/review`, data);
       const candidate = await api.get("/api/candidates/me");
-      setProfile(candidate.data);
-      setProfileDraft((current) => ({
-        ...current,
-        contact_email: candidate.data.contact_email || "",
-        phone: sanitizeDisplayText(candidate.data.phone),
-        education: sanitizeDisplayText(candidate.data.education),
-        experience: sanitizeDisplayText(candidate.data.experience),
-        projects: sanitizeDisplayText(candidate.data.projects),
-        certifications: sanitizeDisplayText(candidate.data.certifications),
-        skills: candidate.data.skills.join(", "),
-      }));
+      applyCandidateProfile(candidate.data);
       setItems((current) => ({
         ...current,
         resumes: current.resumes.map((item) => item.id === resume.id
@@ -1627,6 +2185,20 @@ function Dashboard({ role }) {
 
   const pipelineStages = APPLICATION_STATUS_OPTIONS.map((opt) => [opt.value, opt.label]);
 
+  const candidateProfileFields = [
+    profileDraft.full_name,
+    profileDraft.contact_email,
+    profileDraft.phone,
+    profileDraft.headline,
+    profileDraft.location,
+    profileDraft.summary,
+    profileDraft.skills,
+    profileDraft.education,
+    profileDraft.experience,
+  ];
+  const filledCandidateFields = candidateProfileFields.filter((f) => f && String(f).trim().length > 0).length;
+  const candidateProfileCompletionPct = Math.min(100, Math.max(15, Math.round((filledCandidateFields / candidateProfileFields.length) * 100)));
+
   if (!token) return <Navigate to="/login" replace />;
   if (sessionRole !== role) return <Navigate to={sessionRole ? `/${sessionRole}` : "/login"} replace />;
   return (
@@ -1637,32 +2209,476 @@ function Dashboard({ role }) {
       {dashboardLoading && <p className="loading-message" role="status">Loading dashboard...</p>}
       <div className={role === "admin" ? "dashboard-grid admin-shell" : role === "candidate" || role === "recruiter" ? "dashboard-grid workspace-shell" : "dashboard-grid"}>
         {role === "candidate" && <>
-          <aside className="workspace-sidebar">
-            <div className="admin-identity"><span className="admin-avatar">{(fullName || "C").slice(0, 1).toUpperCase()}</span><div><strong>{fullName}</strong><span>Candidate</span></div></div>
-            <a className="active" href="#candidate-dashboard">Dashboard</a>
-            <Link to="/jobs">Find jobs</Link>
-            <a href="#candidate-saved-jobs">Saved jobs</a>
-            <a href="#candidate-applications">Applications</a>
-            <a href="#candidate-interviews">Interviews ({candidateInterviews.length})</a>
-            <a href="#candidate-profile">My profile</a>
-            <a href="#candidate-resume">Resume and edit</a>
+          <aside className={`workspace-sidebar candidate-sidebar ${sidebarCompact ? "compact-sidebar" : ""}`}>
+            <div className="candidate-sidebar-profile-card">
+              <div className="admin-identity candidate-sidebar-identity">
+                <div className="candidate-avatar-wrap">
+                  <span className="admin-avatar">{(fullName || "C").slice(0, 1).toUpperCase()}</span>
+                  <span className="candidate-active-dot" title="Active Candidate" aria-hidden="true" />
+                </div>
+                <div className="candidate-identity-meta">
+                  <strong>{fullName}</strong>
+                  <span>Candidate</span>
+                </div>
+              </div>
+
+              <div className="candidate-sidebar-status-chip">
+                <span className="status-indicator-dot" aria-hidden="true" />
+                <span className="candidate-status-text">Active Job Seeker</span>
+              </div>
+
+              <div className="candidate-sidebar-progress">
+                <div className="candidate-progress-label-row">
+                  <span className="candidate-progress-label">Profile Strength</span>
+                  <strong className="candidate-progress-pct">{candidateProfileCompletionPct}%</strong>
+                </div>
+                <div
+                  className="candidate-progress-track"
+                  role="progressbar"
+                  aria-valuenow={candidateProfileCompletionPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label="Profile completion percentage"
+                >
+                  <div
+                    className="candidate-progress-bar"
+                    style={{ width: `${candidateProfileCompletionPct}%` }}
+                  />
+                </div>
+                <span className="candidate-progress-caption">
+                  {candidateProfileCompletionPct >= 80 ? "Profile is ATS optimized" : "Complete profile for ATS match"}
+                </span>
+              </div>
+            </div>
+
+            <div className="sidebar-group-collapsible-wrapper">
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.candCareer ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("candCareer")}
+                  aria-expanded={openGroups.candCareer}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+                    Career Hub
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeCandidateSection === "#candidate-dashboard" ? "active" : ""}
+                    href="#candidate-dashboard"
+                    onClick={() => setActiveCandidateSection("#candidate-dashboard")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+                    </span>
+                    Dashboard
+                  </a>
+                  <Link to="/jobs">
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                    </span>
+                    Find jobs
+                  </Link>
+                  <a
+                    className={activeCandidateSection === "#candidate-applications" ? "active" : ""}
+                    href="#candidate-applications"
+                    onClick={() => setActiveCandidateSection("#candidate-applications")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+                    </span>
+                    Applications
+                  </a>
+                  <a
+                    className={activeCandidateSection === "#candidate-saved-jobs" ? "active" : ""}
+                    href="#candidate-saved-jobs"
+                    onClick={() => setActiveCandidateSection("#candidate-saved-jobs")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+                    </span>
+                    Saved jobs
+                  </a>
+                </div>
+              </div>
+
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.candEvaluations ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("candEvaluations")}
+                  aria-expanded={openGroups.candEvaluations}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+                    Evaluations
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeCandidateSection === "#candidate-assessments" ? "active" : ""}
+                    href="#candidate-assessments"
+                    onClick={() => setActiveCandidateSection("#candidate-assessments")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>
+                    </span>
+                    My Assessments ({candidateAssessments.length})
+                  </a>
+                  <a
+                    className={activeCandidateSection === "#candidate-interviews" ? "active" : ""}
+                    href="#candidate-interviews"
+                    onClick={() => setActiveCandidateSection("#candidate-interviews")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                    </span>
+                    Interviews ({candidateInterviews.length})
+                  </a>
+                  <a
+                    className={activeCandidateSection === "#candidate-offers" ? "active" : ""}
+                    href="#candidate-offers"
+                    onClick={() => setActiveCandidateSection("#candidate-offers")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                    </span>
+                    Offers &amp; Onboarding
+                  </a>
+                </div>
+              </div>
+
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.candProfile ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("candProfile")}
+                  aria-expanded={openGroups.candProfile}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                    My Profile
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeCandidateSection === "#candidate-profile" ? "active" : ""}
+                    href="#candidate-profile"
+                    onClick={() => setActiveCandidateSection("#candidate-profile")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                    </span>
+                    My profile
+                  </a>
+                  <a
+                    className={activeCandidateSection === "#candidate-resume" ? "active" : ""}
+                    href="#candidate-resume"
+                    onClick={() => setActiveCandidateSection("#candidate-resume")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+                    </span>
+                    Resume and edit
+                  </a>
+                  <a
+                    className={activeCandidateSection === "#candidate-resume-studio" ? "active" : ""}
+                    href="#candidate-resume-studio"
+                    onClick={() => setActiveCandidateSection("#candidate-resume-studio")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                    </span>
+                    AI Resume Studio
+                  </a>
+                </div>
+              </div>
+
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.candSupport ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("candSupport")}
+                  aria-expanded={openGroups.candSupport}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                    Support &amp; Help
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeCandidateSection === "#candidate-support" ? "active" : ""}
+                    href="#candidate-support"
+                    onClick={() => setActiveCandidateSection("#candidate-support")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                    </span>
+                    Help &amp; Support
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="sidebar-compact-toggle-btn"
+              onClick={() => setSidebarCompact((prev) => !prev)}
+              title={sidebarCompact ? "Expand sidebar navigation" : "Collapse to compact sidebar"}
+              aria-label={sidebarCompact ? "Expand sidebar navigation" : "Collapse to compact sidebar"}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                {sidebarCompact ? (
+                  <polyline points="13 17 18 12 13 7"></polyline>
+                ) : (
+                  <polyline points="11 17 6 12 11 7"></polyline>
+                )}
+              </svg>
+              <span className="sidebar-compact-text">{sidebarCompact ? "Expand" : "Compact"}</span>
+            </button>
           </aside>
           <div className="workspace-main">
-          <section className="panel profile-form-panel" id="candidate-profile">
-            <h2>My Profile</h2>
+            <section className="panel candidate-overview-panel" id="candidate-dashboard">
+                <div className="section-heading candidate-overview-header">
+                  <div>
+                    <span className="eyebrow">Candidate Career Hub</span>
+                    <h2>Welcome back, {fullName || "Candidate"}</h2>
+                    <p className="candidate-overview-subtitle">
+                      Track your applications, upcoming skill assessments, interviews, and real-time AI skill match insights.
+                    </p>
+                  </div>
+                  <div className="candidate-overview-actions">
+                    <Link to="/jobs" className="button button-small">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: "6px" }}><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                      Explore Jobs
+                    </Link>
+                    <a href="#candidate-profile" className="button button-secondary button-small" onClick={() => setActiveCandidateSection("#candidate-profile")}>
+                      Edit Profile
+                    </a>
+                    <a href="#candidate-resume-studio" className="button button-secondary button-small">
+                      AI Resume Studio
+                    </a>
+                  </div>
+                </div>
+
+                <div className="candidate-stats-grid">
+                  <a href="#candidate-applications" className="candidate-stat-card stat-card-applications">
+                    <div className="candidate-stat-header">
+                      <span className="candidate-stat-label">Applications</span>
+                      <span className="candidate-stat-icon-wrap" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                      </span>
+                    </div>
+                    <div className="candidate-stat-body">
+                      <strong className="candidate-stat-number">{items.applications?.length || 0}</strong>
+                      <span className="candidate-stat-hint">Active role submissions</span>
+                    </div>
+                    <div className="candidate-stat-footer">
+                      <span>View submissions</span>
+                      <span className="stat-arrow">&rarr;</span>
+                    </div>
+                  </a>
+
+                  <a href="#candidate-saved-jobs" className="candidate-stat-card stat-card-saved">
+                    <div className="candidate-stat-header">
+                      <span className="candidate-stat-label">Saved Jobs</span>
+                      <span className="candidate-stat-icon-wrap" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+                      </span>
+                    </div>
+                    <div className="candidate-stat-body">
+                      <strong className="candidate-stat-number">{items.savedJobs?.length || 0}</strong>
+                      <span className="candidate-stat-hint">Bookmarked opportunities</span>
+                    </div>
+                    <div className="candidate-stat-footer">
+                      <span>Review saved roles</span>
+                      <span className="stat-arrow">&rarr;</span>
+                    </div>
+                  </a>
+
+                  <a href="#candidate-assessments" className="candidate-stat-card stat-card-assessments">
+                    <div className="candidate-stat-header">
+                      <span className="candidate-stat-label">Assessments</span>
+                      <span className="candidate-stat-icon-wrap" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+                      </span>
+                    </div>
+                    <div className="candidate-stat-body">
+                      <strong className="candidate-stat-number">{candidateAssessments.length}</strong>
+                      <span className="candidate-stat-hint">Skill &amp; technical evaluations</span>
+                    </div>
+                    <div className="candidate-stat-footer">
+                      <span>Take or view tests</span>
+                      <span className="stat-arrow">&rarr;</span>
+                    </div>
+                  </a>
+
+                  <a href="#candidate-interviews" className="candidate-stat-card stat-card-interviews">
+                    <div className="candidate-stat-header">
+                      <span className="candidate-stat-label">Interviews</span>
+                      <span className="candidate-stat-icon-wrap" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                      </span>
+                    </div>
+                    <div className="candidate-stat-body">
+                      <strong className="candidate-stat-number">{candidateInterviews.length}</strong>
+                      <span className="candidate-stat-hint">Scheduled video &amp; tech rounds</span>
+                    </div>
+                    <div className="candidate-stat-footer">
+                      <span>View schedule</span>
+                      <span className="stat-arrow">&rarr;</span>
+                    </div>
+                  </a>
+                </div>
+
+                <div className="candidate-quick-strip">
+                  <div className="candidate-profile-status-bar">
+                    <div className="status-indicator-badge">
+                      <span className="status-indicator-dot" />
+                      <span>Profile Status: <strong>{profile?.resume_sync_status === "synced" ? "Synced with AI Resume" : "Profile Active"}</strong></span>
+                    </div>
+                    <div className="quick-strip-actions">
+                      <a href="#candidate-resume" className="quick-link-pill">
+                        Upload Latest Resume &rarr;
+                      </a>
+                      <a href="#candidate-offers" className="quick-link-pill">
+                        Offers &amp; Onboarding &rarr;
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </section>
+          <section className="panel candidate-overview-panel profile-form-panel" id="candidate-profile">
+            <div className="section-heading candidate-overview-header profile-section-header">
+              <div>
+                <span className="eyebrow">Candidate Profile</span>
+                <h2>My Profile</h2>
+                <p className="profile-section-subtitle">
+                  Manage your personal background, career history, skills, and portfolio links for intelligent AI matching and recruiter discovery.
+                </p>
+              </div>
+              <div className="profile-sync-badge-box">
+                <div className="profile-sync-indicator">
+                  <span className={`status-indicator-dot ${profile?.resume_sync_status === "synced" ? "synced" : ""}`} />
+                  <span>Resume Sync: <strong>{profile?.resume_sync_status === "synced" ? "Synced" : "Not synced"}</strong></span>
+                </div>
+                <a className="button button-secondary button-small" href="#candidate-resume-studio">
+                  Sync Again
+                </a>
+              </div>
+            </div>
+
             <form className="profile-form" onSubmit={saveProfile}>
-              <input type="email" placeholder="Contact email" value={profileDraft.contact_email} onChange={(event) => setProfileDraft({ ...profileDraft, contact_email: event.target.value })} />
-              <input placeholder="Headline" value={profileDraft.headline} onChange={(event) => setProfileDraft({ ...profileDraft, headline: event.target.value })} />
-              <input placeholder="Phone number" value={profileDraft.phone} onChange={(event) => setProfileDraft({ ...profileDraft, phone: event.target.value })} />
-              <input placeholder="Location" value={profileDraft.location} onChange={(event) => setProfileDraft({ ...profileDraft, location: event.target.value })} />
-              <textarea placeholder="Education" value={profileDraft.education} onChange={(event) => setProfileDraft({ ...profileDraft, education: event.target.value })} />
-              <textarea placeholder="Experience" value={profileDraft.experience} onChange={(event) => setProfileDraft({ ...profileDraft, experience: event.target.value })} />
-              <textarea placeholder="Projects" value={profileDraft.projects} onChange={(event) => setProfileDraft({ ...profileDraft, projects: event.target.value })} />
-              <textarea placeholder="Certifications" value={profileDraft.certifications} onChange={(event) => setProfileDraft({ ...profileDraft, certifications: event.target.value })} />
-              <textarea className="full-width" placeholder="Professional summary" value={profileDraft.summary} onChange={(event) => setProfileDraft({ ...profileDraft, summary: event.target.value })} />
-              <input className="full-width" placeholder="Skills (comma separated)" value={profileDraft.skills} onChange={(event) => setProfileDraft({ ...profileDraft, skills: event.target.value })} />
-              <button className="button full-width" type="submit" disabled={saving}>{saving ? "Saving..." : "Save Profile"}</button>
+              <div className="profile-group-divider full-width">
+                <h3 className="full-width">Personal Information</h3>
+                <span className="group-desc">Your basic contact details and professional headline</span>
+              </div>
+              <div className="form-field-group">
+                <label className="form-field-label">Full Name</label>
+                <input placeholder="Full name" value={profileDraft.full_name} onChange={(event) => setProfileDraft({ ...profileDraft, full_name: event.target.value })} />
+              </div>
+              <div className="form-field-group">
+                <label className="form-field-label">Contact Email</label>
+                <input type="email" placeholder="Contact email" value={profileDraft.contact_email} onChange={(event) => setProfileDraft({ ...profileDraft, contact_email: event.target.value })} />
+              </div>
+              <div className="form-field-group">
+                <label className="form-field-label">Professional Headline</label>
+                <input placeholder="Headline" value={profileDraft.headline} onChange={(event) => setProfileDraft({ ...profileDraft, headline: event.target.value })} />
+              </div>
+              <div className="form-field-group">
+                <label className="form-field-label">Phone Number</label>
+                <input placeholder="Phone number" value={profileDraft.phone} onChange={(event) => setProfileDraft({ ...profileDraft, phone: event.target.value })} />
+              </div>
+              <div className="form-field-group full-width">
+                <label className="form-field-label">Location / City</label>
+                <input placeholder="Location" value={profileDraft.location} onChange={(event) => setProfileDraft({ ...profileDraft, location: event.target.value })} />
+              </div>
+
+              <div className="profile-group-divider full-width">
+                <h3 className="full-width">Professional Summary</h3>
+                <span className="group-desc">A brief overview of your background, career focus, and key strengths</span>
+              </div>
+              <div className="form-field-group full-width">
+                <textarea className="full-width" rows="4" placeholder="Professional summary" value={profileDraft.summary} onChange={(event) => setProfileDraft({ ...profileDraft, summary: event.target.value })} />
+              </div>
+
+              <div className="profile-group-divider full-width">
+                <h3 className="full-width">Education &amp; Experience</h3>
+                <span className="group-desc">Degrees, certifications, and career history</span>
+              </div>
+              <div className="form-field-group full-width">
+                <label className="form-field-label">Education</label>
+                <textarea className="full-width" rows="3" placeholder="Education" value={profileDraft.education} onChange={(event) => setProfileDraft({ ...profileDraft, education: event.target.value })} />
+              </div>
+              <div className="form-field-group full-width">
+                <label className="form-field-label">Work Experience</label>
+                <textarea className="full-width" rows="4" placeholder="Experience" value={profileDraft.experience} onChange={(event) => setProfileDraft({ ...profileDraft, experience: event.target.value })} />
+              </div>
+
+              <div className="profile-group-divider full-width">
+                <h3 className="full-width">Technical Skills &amp; Languages</h3>
+                <span className="group-desc">Comma-separated skills analyzed by the SkillSphere match engine</span>
+              </div>
+              <div className="form-field-group full-width">
+                <label className="form-field-label">Technical Skills</label>
+                <input className="full-width" placeholder="Skills (comma separated)" value={profileDraft.skills} onChange={(event) => setProfileDraft({ ...profileDraft, skills: event.target.value })} />
+              </div>
+              <div className="form-field-group full-width">
+                <label className="form-field-label">Languages</label>
+                <input className="full-width" placeholder="Languages (comma separated)" value={profileDraft.languages} onChange={(event) => setProfileDraft({ ...profileDraft, languages: event.target.value })} />
+              </div>
+
+              <div className="profile-group-divider full-width">
+                <h3 className="full-width">Projects &amp; Certifications</h3>
+                <span className="group-desc">Key projects and professional credentials</span>
+              </div>
+              <div className="form-field-group full-width">
+                <label className="form-field-label">Projects</label>
+                <textarea className="full-width" rows="3" placeholder="Projects" value={profileDraft.projects} onChange={(event) => setProfileDraft({ ...profileDraft, projects: event.target.value })} />
+              </div>
+              <div className="form-field-group full-width">
+                <label className="form-field-label">Certifications</label>
+                <textarea className="full-width" rows="3" placeholder="Certifications" value={profileDraft.certifications} onChange={(event) => setProfileDraft({ ...profileDraft, certifications: event.target.value })} />
+              </div>
+
+              <div className="profile-group-divider full-width">
+                <h3 className="full-width">Social and Portfolio Links</h3>
+                <span className="group-desc">Professional profiles and personal websites</span>
+              </div>
+              <div className="form-field-group">
+                <label className="form-field-label">LinkedIn URL</label>
+                <input placeholder="LinkedIn URL" value={profileDraft.linkedin_url} onChange={(event) => setProfileDraft({ ...profileDraft, linkedin_url: event.target.value })} />
+              </div>
+              <div className="form-field-group">
+                <label className="form-field-label">Portfolio URL</label>
+                <input placeholder="Portfolio URL" value={profileDraft.portfolio_url} onChange={(event) => setProfileDraft({ ...profileDraft, portfolio_url: event.target.value })} />
+              </div>
+
+              <div className="profile-form-footer full-width">
+                <button className="button full-width profile-submit-btn" type="submit" disabled={saving}>{saving ? "Saving..." : "Save Profile"}</button>
+              </div>
             </form>
+
+            <div className="profile-sync-metadata-footer">
+              <p className="small-meta">Resume Sync Status: {profile?.resume_sync_status === "synced" ? "Synced" : "Not synced"}</p>
+              <p className="small-meta">Last Synced Date: {profile?.last_resume_synced_at ? new Date(profile.last_resume_synced_at).toLocaleString() : "Never synced"}</p>
+              <a className="button button-secondary button-small" href="#candidate-resume-studio">Sync Again</a>
+            </div>
           </section>
           <section className="panel" id="candidate-resume">
             <h2>Resume</h2>
@@ -1694,11 +2710,16 @@ function Dashboard({ role }) {
                           full_name: sanitizeDisplayText(resume.extracted_data.full_name),
                           email: resume.extracted_data.email || "",
                           phone: sanitizeDisplayText(resume.extracted_data.phone),
+                          location: sanitizeDisplayText(resume.extracted_data.location),
+                          summary: sanitizeDisplayText(resume.extracted_data.summary),
                           education: sanitizeDisplayText(resume.extracted_data.education),
                           experience: sanitizeDisplayText(resume.extracted_data.experience),
                           projects: sanitizeDisplayText(resume.extracted_data.projects),
                           certifications: sanitizeDisplayText(resume.extracted_data.certifications),
                           skills: (resume.extracted_data.skills || []).join(", "),
+                          languages: (resume.extracted_data.languages || []).join(", "),
+                          linkedin_url: resume.extracted_data.linkedin_url || "",
+                          portfolio_url: resume.extracted_data.portfolio_url || "",
                         });
                       }}
                     >
@@ -1706,6 +2727,16 @@ function Dashboard({ role }) {
                     </button>
                   )}
                 </div>
+                {resume.processing_status === "processed" && (
+                  <CandidateResumeSync
+                    sourceType="upload"
+                    sourceId={resume.id}
+                    extractedValues={uploadValues(resume.extracted_data)}
+                    lastSyncedAt={profile?.last_resume_synced_at}
+                    onFeedback={handleChildFeedback}
+                    onSynced={applyCandidateProfile}
+                  />
+                )}
                 {resume.page_text?.length > 0 && (
                   <details>
                     <summary>View extracted text by page</summary>
@@ -1728,11 +2759,16 @@ function Dashboard({ role }) {
                     <input placeholder="Full name" value={resumeDraft.full_name} onChange={(event) => setResumeDraft({ ...resumeDraft, full_name: event.target.value })} />
                     <input type="email" placeholder="Email" value={resumeDraft.email} onChange={(event) => setResumeDraft({ ...resumeDraft, email: event.target.value })} />
                     <input placeholder="Phone" value={resumeDraft.phone} onChange={(event) => setResumeDraft({ ...resumeDraft, phone: event.target.value })} />
+                    <input placeholder="Location" value={resumeDraft.location} onChange={(event) => setResumeDraft({ ...resumeDraft, location: event.target.value })} />
+                    <textarea placeholder="Professional summary" value={resumeDraft.summary} onChange={(event) => setResumeDraft({ ...resumeDraft, summary: event.target.value })} />
                     <input placeholder="Education" value={resumeDraft.education} onChange={(event) => setResumeDraft({ ...resumeDraft, education: event.target.value })} />
                     <textarea placeholder="Experience" value={resumeDraft.experience} onChange={(event) => setResumeDraft({ ...resumeDraft, experience: event.target.value })} />
                     <textarea placeholder="Projects" value={resumeDraft.projects} onChange={(event) => setResumeDraft({ ...resumeDraft, projects: event.target.value })} />
                     <textarea placeholder="Certifications" value={resumeDraft.certifications} onChange={(event) => setResumeDraft({ ...resumeDraft, certifications: event.target.value })} />
                     <input className="full-width" placeholder="Skills (comma separated)" value={resumeDraft.skills} onChange={(event) => setResumeDraft({ ...resumeDraft, skills: event.target.value })} />
+                    <input placeholder="Languages (comma separated)" value={resumeDraft.languages} onChange={(event) => setResumeDraft({ ...resumeDraft, languages: event.target.value })} />
+                    <input placeholder="LinkedIn URL" value={resumeDraft.linkedin_url} onChange={(event) => setResumeDraft({ ...resumeDraft, linkedin_url: event.target.value })} />
+                    <input placeholder="Portfolio URL" value={resumeDraft.portfolio_url} onChange={(event) => setResumeDraft({ ...resumeDraft, portfolio_url: event.target.value })} />
                     <button className="button" type="submit">Save corrections</button>
                     <button className="button button-secondary" type="button" onClick={() => setEditingResumeId(null)}>Cancel</button>
                   </form>
@@ -1837,6 +2873,102 @@ function Dashboard({ role }) {
               );
             }) : <p>No applications yet.</p>}
           </section>
+          <section className="panel" id="candidate-assessments">
+            <div className="section-heading">
+              <div>
+                <span className="eyebrow">Skills Verification</span>
+                <h2>My Assessments</h2>
+              </div>
+              <span className="table-count">{candidateAssessments.length} total</span>
+            </div>
+            {candidateAssessments.length ? (
+              <div className="applicant-cards-list">
+                {candidateAssessments.map((item) => {
+                  const isSubmitted = item.test_status === "submitted";
+                  const isExpired = item.test_status === "expired";
+                  const isPending = item.test_status === "assigned" || item.test_status === "started";
+                  return (
+                    <article className="applicant-card" key={item.assignment_id || item.id}>
+                      <div className="applicant-card-header">
+                        <div>
+                          <h3>{item.assessment_title}</h3>
+                          <p className="small-meta">
+                            <Link to={`/jobs/${item.job_id}`}>{item.job_title}</Link>
+                            {item.company_name ? ` at ${item.company_name}` : ""}
+                          </p>
+                        </div>
+                        <div className="badge-row">
+                          <span className={getStatusBadgeClass(item.test_status)}>
+                            {formatAssessmentStatus(item.test_status)}
+                          </span>
+                          {isSubmitted && item.is_passed != null && (
+                            <span className={`status-badge ${item.is_passed ? "status-badge-success" : "status-badge-danger"}`}>
+                              {item.result_status || (item.is_passed ? "Selected for next round" : "Not qualified")}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="applicant-card-grid">
+                        <div>
+                          <strong>Questions:</strong> <span>{item.total_questions} questions ({item.total_marks} marks total)</span>
+                        </div>
+                        <div>
+                          <strong>Duration:</strong> <span>{item.duration_minutes} minutes</span>
+                        </div>
+                        <div>
+                          <strong>Passing Rule:</strong> <span>Score strictly greater than {item.passing_marks} marks</span>
+                        </div>
+                        <div>
+                          <strong>Assigned On:</strong> <span>{item.assigned_at ? new Date(item.assigned_at).toLocaleDateString() : "—"}</span>
+                        </div>
+                        <div>
+                          <strong>Deadline:</strong>{" "}
+                          <span style={{ color: isExpired ? "var(--danger, #dc2626)" : "inherit" }}>
+                            {item.expires_at ? new Date(item.expires_at).toLocaleString() : "No deadline set"}
+                          </span>
+                        </div>
+                        {isSubmitted && item.obtained_marks != null && (
+                          <div>
+                            <strong>Your Score:</strong>{" "}
+                            <strong>{item.obtained_marks} / {item.total_marks}</strong> ({Number(item.percentage).toFixed(1)}%)
+                          </div>
+                        )}
+                      </div>
+                      <div className="card-actions" style={{ marginTop: "14px" }}>
+                        {isPending && (
+                          <button
+                            type="button"
+                            className="button button-small btn-primary"
+                            disabled={launchingAssessmentId === (item.id || item.assignment_id)}
+                            onClick={() => handleCandidateLaunchAssessment(item)}
+                            style={{ fontWeight: "700" }}
+                          >
+                            {launchingAssessmentId === (item.id || item.assignment_id)
+                              ? "Opening Assessment..."
+                              : item.test_status === "started"
+                              ? "Continue Assessment →"
+                              : "Start Assessment →"}
+                          </button>
+                        )}
+                        {isExpired && (
+                          <span className="small-meta error" style={{ fontWeight: "600" }}>
+                            Invitation expired on {item.expires_at ? new Date(item.expires_at).toLocaleDateString() : ""}. Please contact the recruiter to extend your deadline.
+                          </span>
+                        )}
+                        {isSubmitted && (
+                          <span className="small-meta" style={{ color: "var(--text-muted, #64748b)" }}>
+                            Submitted on {item.submitted_at ? new Date(item.submitted_at).toLocaleString() : "—"}
+                          </span>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <p>No assessments assigned yet. When a recruiter assigns a skills assessment for your application, it will appear here.</p>
+            )}
+          </section>
           <section className="panel" id="candidate-interviews">
             <div className="section-heading">
               <div>
@@ -1880,7 +3012,7 @@ function Dashboard({ role }) {
                           <div>
                             <strong>Meeting Link:</strong>{" "}
                             {interview.meeting_link.startsWith("/live-interview/") || interview.livekit_room_name ? (
-                              <Link to={`/live-interview/${interview.id}`} className="button button-small" style={{ display: "inline-block", marginTop: "4px", background: "#2563eb", color: "#fff", textDecoration: "none", fontWeight: "600" }}>
+                              <Link to={`/live-interview/${interview.id}`} className="button button-small" style={{ display: "inline-block", marginTop: "4px" }}>
                                 🎥 Join Live Interview Room
                               </Link>
                             ) : (
@@ -1890,7 +3022,7 @@ function Dashboard({ role }) {
                         )}
                         {!interview.meeting_link && interview.interview_mode === "online" && interview.status !== "cancelled" && (
                           <div>
-                            <Link to={`/live-interview/${interview.id}`} className="button button-small" style={{ display: "inline-block", marginTop: "4px", background: "#2563eb", color: "#fff", textDecoration: "none", fontWeight: "600" }}>
+                            <Link to={`/live-interview/${interview.id}`} className="button button-small" style={{ display: "inline-block", marginTop: "4px" }}>
                               🎥 Join Live Interview Room
                             </Link>
                           </div>
@@ -1927,36 +3059,344 @@ function Dashboard({ role }) {
               </div>
             )) : <p>No saved jobs yet. Browse jobs and select "Save job" to keep jobs handy.</p>}
           </section>
+          <section className="panel" id="candidate-offers">
+            <div className="section-heading">
+              <div>
+                <span className="eyebrow">Career Milestones</span>
+                <h2>Offers &amp; Onboarding</h2>
+              </div>
+            </div>
+            <OffersAndJoiningModal
+              role="candidate"
+              onFeedback={handleChildFeedback}
+              onUpdated={() => setInterviewRefreshSignal((n) => n + 1)}
+            />
+          </section>
+          <section className="panel" id="candidate-resume-studio">
+            <div className="section-heading">
+              <div>
+                <span className="eyebrow">Smart Builder &amp; Matcher</span>
+                <h2>AI Resume Studio</h2>
+              </div>
+            </div>
+            <ResumeStudio
+              onFeedback={handleChildFeedback}
+              allowProfileSync
+              lastProfileSyncedAt={profile?.last_resume_synced_at}
+              onProfileSynced={applyCandidateProfile}
+            />
+          </section>
+          <section className="panel" id="candidate-support">
+            <SupportCenter role="candidate" embedded />
+          </section>
           </div>
         </>}
         {role === "recruiter" && <>
-          <aside className="workspace-sidebar">
-            <div className="admin-identity"><span className="admin-avatar">{(fullName || "R").slice(0, 1).toUpperCase()}</span><div><strong>{fullName}</strong><span>Recruiter</span></div></div>
-            <a className="active" href="#recruiter-overview">Dashboard</a>
-            <a href="#recruiter-pipeline">Hiring pipeline</a>
-            <a href="#recruiter-applicants">Applicants & AI Match</a>
-            <a href="#recruiter-interviews">Interviews</a>
-            <a href="#recruiter-notifications">Email Logs</a>
-            <a href="#recruiter-assessments">Manage Tests</a>
-            <a href="#recruiter-results">Assessment Results</a>
-            <a href="#recruiter-proctoring-events">Proctoring alerts</a>
-            <a href="#recruiter-jobs">Job postings</a>
-            <Link to="/jobs">Browse jobs</Link>
-            <a href="#recruiter-company">Company profile</a>
+          <aside className={`workspace-sidebar recruiter-sidebar ${sidebarCompact ? "compact-sidebar" : ""}`}>
+            <div className="admin-identity recruiter-identity">
+              <div className="recruiter-avatar-wrap">
+                <span className="admin-avatar">{(fullName || "R").slice(0, 1).toUpperCase()}</span>
+                <span className="recruiter-status-dot" title="Active recruiter session" aria-hidden="true" />
+              </div>
+              <div className="recruiter-identity-info">
+                <strong>{fullName || "Recruiter"}</strong>
+                <div className="recruiter-identity-meta">
+                  <span className="recruiter-role-pill">Recruiter</span>
+                  <span className="recruiter-company-pill">Talent Acquisition</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="sidebar-group-collapsible-wrapper">
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.recHiring ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("recHiring")}
+                  aria-expanded={openGroups.recHiring}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+                    Hiring &amp; Pipeline
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeRecruiterSection === "#recruiter-overview" ? "active" : ""}
+                    href="#recruiter-overview"
+                    onClick={() => setActiveRecruiterSection("#recruiter-overview")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+                    </span>
+                    Dashboard
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-pipeline" ? "active" : ""}
+                    href="#recruiter-pipeline"
+                    onClick={() => setActiveRecruiterSection("#recruiter-pipeline")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+                    </span>
+                    Hiring Pipeline (Kanban)
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-offers" ? "active" : ""}
+                    href="#recruiter-offers"
+                    onClick={() => setActiveRecruiterSection("#recruiter-offers")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+                    </span>
+                    Offers &amp; Onboarding
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-applicants" ? "active" : ""}
+                    href="#recruiter-applicants"
+                    onClick={() => setActiveRecruiterSection("#recruiter-applicants")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                    </span>
+                    Applicants &amp; AI Match
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-interviews" ? "active" : ""}
+                    href="#recruiter-interviews"
+                    onClick={() => setActiveRecruiterSection("#recruiter-interviews")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                    </span>
+                    Interviews
+                  </a>
+                </div>
+              </div>
+
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.recSourcing ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("recSourcing")}
+                  aria-expanded={openGroups.recSourcing}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a8 8 0 0 0-8 8c0 3.37 2.07 6.27 5 7.45V20a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-2.55c2.93-1.18 5-4.08 5-7.45a8 8 0 0 0-8-8z"></path><line x1="10" y1="14" x2="14" y2="14"></line></svg>
+                    AI &amp; Sourcing
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeRecruiterSection === "#recruiter-ai-copilot" ? "active" : ""}
+                    href="#recruiter-ai-copilot"
+                    onClick={() => setActiveRecruiterSection("#recruiter-ai-copilot")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a8 8 0 0 0-8 8c0 3.37 2.07 6.27 5 7.45V20a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-2.55c2.93-1.18 5-4.08 5-7.45a8 8 0 0 0-8-8z"></path><line x1="10" y1="14" x2="14" y2="14"></line></svg>
+                    </span>
+                    AI Hiring Copilot
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-tasks" ? "active" : ""}
+                    href="#recruiter-tasks"
+                    onClick={() => setActiveRecruiterSection("#recruiter-tasks")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+                    </span>
+                    Recruiter Tasks
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-talent-pool" ? "active" : ""}
+                    href="#recruiter-talent-pool"
+                    onClick={() => setActiveRecruiterSection("#recruiter-talent-pool")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                    </span>
+                    Talent Pool
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-analytics" ? "active" : ""}
+                    href="#recruiter-analytics"
+                    onClick={() => setActiveRecruiterSection("#recruiter-analytics")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+                    </span>
+                    Analytics &amp; Reports
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-resume-studio" ? "active" : ""}
+                    href="#recruiter-resume-studio"
+                    onClick={() => setActiveRecruiterSection("#recruiter-resume-studio")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                    </span>
+                    AI Resume Studio
+                  </a>
+                </div>
+              </div>
+
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.recAssessments ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("recAssessments")}
+                  aria-expanded={openGroups.recAssessments}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+                    Assessments &amp; Jobs
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeRecruiterSection === "#recruiter-assessments" ? "active" : ""}
+                    href="#recruiter-assessments"
+                    onClick={() => setActiveRecruiterSection("#recruiter-assessments")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+                    </span>
+                    Manage Tests
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-results" ? "active" : ""}
+                    href="#recruiter-results"
+                    onClick={() => setActiveRecruiterSection("#recruiter-results")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>
+                    </span>
+                    Assessment Results
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-proctoring-events" ? "active" : ""}
+                    href="#recruiter-proctoring-events"
+                    onClick={() => setActiveRecruiterSection("#recruiter-proctoring-events")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+                    </span>
+                    Proctoring alerts
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-jobs" ? "active" : ""}
+                    href="#recruiter-jobs"
+                    onClick={() => setActiveRecruiterSection("#recruiter-jobs")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>
+                    </span>
+                    Job postings
+                  </a>
+                  <Link to="/jobs">
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                    </span>
+                    Browse jobs
+                  </Link>
+                </div>
+              </div>
+
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.recTools ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("recTools")}
+                  aria-expanded={openGroups.recTools}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 21h18"></path><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"></path><line x1="9" y1="9" x2="10" y2="9"></line><line x1="14" y1="9" x2="15" y2="9"></line><line x1="9" y1="13" x2="10" y2="13"></line><line x1="14" y1="13" x2="15" y2="13"></line></svg>
+                    Company &amp; Tools
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeRecruiterSection === "#recruiter-company" ? "active" : ""}
+                    href="#recruiter-company"
+                    onClick={() => setActiveRecruiterSection("#recruiter-company")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 21h18"></path><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"></path><line x1="9" y1="9" x2="10" y2="9"></line><line x1="14" y1="9" x2="15" y2="9"></line><line x1="9" y1="13" x2="10" y2="13"></line><line x1="14" y1="13" x2="15" y2="13"></line></svg>
+                    </span>
+                    Company profile
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-demo-data" ? "active" : ""}
+                    href="#recruiter-demo-data"
+                    onClick={() => setActiveRecruiterSection("#recruiter-demo-data")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+                    </span>
+                    Demo &amp; Test Data
+                  </a>
+                  <a
+                    className={activeRecruiterSection === "#recruiter-qa-recording" ? "active" : ""}
+                    href="#recruiter-qa-recording"
+                    onClick={() => setActiveRecruiterSection("#recruiter-qa-recording")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="3" fill="currentColor"></circle></svg>
+                    </span>
+                    QA Screen Recording
+                  </a>
+                  <Link to="/support">
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                    </span>
+                    Help &amp; Support
+                  </Link>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="sidebar-compact-toggle-btn"
+              onClick={() => setSidebarCompact((prev) => !prev)}
+              title={sidebarCompact ? "Expand sidebar navigation" : "Collapse to compact sidebar"}
+              aria-label={sidebarCompact ? "Expand sidebar navigation" : "Collapse to compact sidebar"}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                {sidebarCompact ? (
+                  <polyline points="13 17 18 12 13 7"></polyline>
+                ) : (
+                  <polyline points="11 17 6 12 11 7"></polyline>
+                )}
+              </svg>
+              <span className="sidebar-compact-text">{sidebarCompact ? "Expand" : "Compact"}</span>
+            </button>
           </aside>
           <div className="workspace-main">
 
             {!profile && (
-              <div className="status-banner status-banner-info">
+              <div className="status-banner status-banner-info recruiter-welcome-banner">
                 <div className="status-banner-content">
                   <strong>Welcome to your Recruiter Workspace!</strong>
                   <p>Step 1: Set up your company profile below so candidates can learn about your organization.</p>
                 </div>
-                <a className="button button-secondary" href="#recruiter-company">Set Up Company Profile</a>
+                <a className="button button-secondary" href="#recruiter-company" onClick={() => setActiveRecruiterSection("#recruiter-company")}>Set Up Company Profile</a>
               </div>
             )}
             {profile && !profile.is_approved && (
-              <div className="status-banner status-banner-warning">
+              <div className="status-banner status-banner-warning recruiter-welcome-banner">
                 <div className="status-banner-content">
                   <strong>Company Profile Pending Administrator Approval</strong>
                   <p>Your company profile for <em>{profile.name}</em> is awaiting administrator review. Job posting will be enabled once approved.</p>
@@ -1964,7 +3404,7 @@ function Dashboard({ role }) {
               </div>
             )}
             {profile && profile.is_approved && (
-              <div className="status-banner status-banner-success">
+              <div className="status-banner status-banner-success recruiter-welcome-banner">
                 <div className="status-banner-content">
                   <strong>Verified Employer: {profile.name}</strong>
                   <p>Your company profile is approved. You can post open positions, review applicants, and manage skill assessments.</p>
@@ -1972,39 +3412,192 @@ function Dashboard({ role }) {
               </div>
             )}
 
-          <section className="panel profile-form-panel recruiter-overview" id="recruiter-overview">
-  <div className="section-heading">
-    <div>
-      <span className="eyebrow">Recruiter workspace</span>
-      <h2>Hiring overview</h2>
-    </div>
-  </div>
-  <div className="stats-grid">
-    {[
-      ["jobs", "Posted jobs"],
-      ["active_jobs", "Active jobs"],
-      ["applications", "Total applications"],
-      ["pending_applications", "Pending applications"],
-    ].map(([key, label], index) => (
-      <div className={`stat-card stat-card-${index + 1}`} key={key}>
-        <AnimatedNumber value={recruiterStats?.[key] ?? 0} />
-        <span>{label}</span>
-      </div>
-    ))}
-  </div>
-</section>
-<section className="panel profile-form-panel" id="recruiter-company">
-            <h2>Company Profile</h2>
-            <form className="profile-form" onSubmit={saveCompany}>
-              <input required placeholder="Company name" value={companyDraft.name} onChange={(event) => setCompanyDraft({ ...companyDraft, name: event.target.value })} />
-              <input placeholder="Website" value={companyDraft.website || ""} onChange={(event) => setCompanyDraft({ ...companyDraft, website: event.target.value })} />
-              <input placeholder="Location" value={companyDraft.location || ""} onChange={(event) => setCompanyDraft({ ...companyDraft, location: event.target.value })} />
-              <textarea className="full-width" placeholder="Company description" value={companyDraft.description || ""} onChange={(event) => setCompanyDraft({ ...companyDraft, description: event.target.value })} />
-              <button className="button full-width" type="submit" disabled={saving}>{profile ? "Update Company" : "Create Company"}</button>
-            </form>
-          </section>
+            <section className="panel profile-form-panel recruiter-overview" id="recruiter-overview">
+              <div className="section-heading recruiter-overview-header">
+                <div>
+                  <span className="eyebrow">Recruiter workspace</span>
+                  <h2>Hiring overview</h2>
+                </div>
+                <div className="recruiter-overview-actions">
+                  <a className="button button-small" href="#recruiter-post-job" onClick={() => setActiveRecruiterSection("#recruiter-post-job")}>
+                    + Post a Job
+                  </a>
+                  <a className="button button-secondary button-small" href="#recruiter-pipeline" onClick={() => setActiveRecruiterSection("#recruiter-pipeline")}>
+                    View Pipeline
+                  </a>
+                </div>
+              </div>
+              <div className="stats-grid recruiter-stats-grid">
+                {[
+                  {
+                    key: "jobs",
+                    label: "Posted jobs",
+                    hint: "Total requisition slots",
+                    icon: (
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>
+                    ),
+                  },
+                  {
+                    key: "active_jobs",
+                    label: "Active jobs",
+                    hint: "Accepting applicants",
+                    icon: (
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+                    ),
+                  },
+                  {
+                    key: "applications",
+                    label: "Total applications",
+                    hint: "Across all active openings",
+                    icon: (
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                    ),
+                  },
+                  {
+                    key: "pending_applications",
+                    label: "Pending applications",
+                    hint: "Review & action required",
+                    icon: (
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                    ),
+                  },
+                ].map(({ key, label, hint, icon }, index) => (
+                  <div className={`stat-card stat-card-${index + 1}`} key={key}>
+                    <div className="stat-card-header">
+                      <span className="stat-card-label">{label}</span>
+                      <span className="stat-card-icon-pill" aria-hidden="true">{icon}</span>
+                    </div>
+                    <strong className="stat-value">
+                      <AnimatedNumber value={recruiterStats?.[key] ?? 0} />
+                    </strong>
+                    <span className="stat-card-hint">{hint}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* 21st.dev Style Recruitment Analytics & Funnel Progression */}
+              <div className="recruiter-analytics-summary-panel">
+                <div className="recruiter-analytics-card">
+                  <div className="recruiter-card-header">
+                    <div>
+                      <span className="eyebrow">Pipeline Velocity</span>
+                      <h3 className="recruiter-card-title">Recruitment Funnel Health</h3>
+                    </div>
+                    <span className="metric-pill">Real-time stats</span>
+                  </div>
+                  <div className="funnel-metrics-row">
+                    <div className="funnel-metric-box">
+                      <span className="funnel-metric-value">{recruiterStats?.jobs ?? items.length ?? 0}</span>
+                      <span className="funnel-metric-label">Requisitions</span>
+                    </div>
+                    <div className="funnel-metric-arrow">&rarr;</div>
+                    <div className="funnel-metric-box">
+                      <span className="funnel-metric-value">{recruiterStats?.active_jobs ?? 0}</span>
+                      <span className="funnel-metric-label">Live Openings</span>
+                    </div>
+                    <div className="funnel-metric-arrow">&rarr;</div>
+                    <div className="funnel-metric-box">
+                      <span className="funnel-metric-value">{recruiterStats?.applications ?? 0}</span>
+                      <span className="funnel-metric-label">Applications</span>
+                    </div>
+                    <div className="funnel-metric-arrow">&rarr;</div>
+                    <div className="funnel-metric-box highlight">
+                      <span className="funnel-metric-value">{recruiterStats?.pending_applications ?? 0}</span>
+                      <span className="funnel-metric-label">Need Action</span>
+                    </div>
+                  </div>
+                  <div className="funnel-progress-track">
+                    <div
+                      className="funnel-progress-fill"
+                      style={{
+                        width: `${Math.min(100, Math.max(12, (((recruiterStats?.applications || 0) - (recruiterStats?.pending_applications || 0)) / Math.max(1, recruiterStats?.applications || 1)) * 100))}%`
+                      }}
+                    />
+                  </div>
+                  <div className="funnel-footnote">
+                    <span>Screening Completion Ratio: {((((recruiterStats?.applications || 0) - (recruiterStats?.pending_applications || 0)) / Math.max(1, recruiterStats?.applications || 1)) * 100).toFixed(0)}%</span>
+                    <a href="#recruiter-pipeline" onClick={() => setActiveRecruiterSection("#recruiter-pipeline")}>Open Kanban &rarr;</a>
+                  </div>
+                </div>
+
+                <div className="recruiter-quick-actions-card">
+                  <div className="recruiter-card-header">
+                    <div>
+                      <span className="eyebrow">Shortcuts</span>
+                      <h3 className="recruiter-card-title">Quick Operations</h3>
+                    </div>
+                  </div>
+                  <div className="quick-access-tiles">
+                    <a className="quick-access-tile" href="#recruiter-post-job" onClick={() => setActiveRecruiterSection("#recruiter-post-job")}>
+                      <span className="quick-tile-icon">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                      </span>
+                      <div className="quick-tile-body">
+                        <strong>Create Requisition</strong>
+                        <span>Post new opening with AI criteria</span>
+                      </div>
+                    </a>
+                    <a className="quick-access-tile" href="#recruiter-pipeline" onClick={() => setActiveRecruiterSection("#recruiter-pipeline")}>
+                      <span className="quick-tile-icon">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+                      </span>
+                      <div className="quick-tile-body">
+                        <strong>Manage Pipeline</strong>
+                        <span>Move candidates through stages</span>
+                      </div>
+                    </a>
+                    <a className="quick-access-tile" href="#recruiter-applicants" onClick={() => setActiveRecruiterSection("#recruiter-applicants")}>
+                      <span className="quick-tile-icon">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 14 14"></polyline></svg>
+                      </span>
+                      <div className="quick-tile-body">
+                        <strong>AI Skill Matching</strong>
+                        <span>Review matched and missing skills</span>
+                      </div>
+                    </a>
+                    <a className="quick-access-tile" href="#recruiter-interviews" onClick={() => setActiveRecruiterSection("#recruiter-interviews")}>
+                      <span className="quick-tile-icon">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                      </span>
+                      <div className="quick-tile-body">
+                        <strong>Schedule Interviews</strong>
+                        <span>Coordinate technical &amp; HR rounds</span>
+                      </div>
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section className="panel profile-form-panel recruiter-company-card" id="recruiter-company">
+              <div className="section-heading">
+                <div>
+                  <span className="eyebrow">Organization Details</span>
+                  <h2>Company Profile</h2>
+                </div>
+                {profile && (
+                  <span className={`status-badge ${profile.is_approved ? "status-badge-approved" : "status-badge-pending"}`}>
+                    {profile.is_approved ? "Verified Employer" : "Pending Approval"}
+                  </span>
+                )}
+              </div>
+              <form className="profile-form" onSubmit={saveCompany}>
+                <input required placeholder="Company name" value={companyDraft.name} onChange={(event) => setCompanyDraft({ ...companyDraft, name: event.target.value })} />
+                <input placeholder="Website" value={companyDraft.website || ""} onChange={(event) => setCompanyDraft({ ...companyDraft, website: event.target.value })} />
+                <input placeholder="Location" value={companyDraft.location || ""} onChange={(event) => setCompanyDraft({ ...companyDraft, location: event.target.value })} />
+                <textarea className="full-width" placeholder="Company description" value={companyDraft.description || ""} onChange={(event) => setCompanyDraft({ ...companyDraft, description: event.target.value })} />
+                <button className="button full-width" type="submit" disabled={saving}>{profile ? "Update Company" : "Create Company"}</button>
+              </form>
+            </section>
           <section className="panel profile-form-panel" id="recruiter-post-job">
-            <h2>Post a Job</h2>
+            <div className="section-heading">
+              <div>
+                <span className="eyebrow">Job Requisition</span>
+                <h2>Post a Job</h2>
+              </div>
+              {editingJobId && (
+                <span className="status-badge status-badge-pending">Editing Job #{editingJobId}</span>
+              )}
+            </div>
             {!profile && (
               <div className="status-banner status-banner-warning">
                 <div className="status-banner-content">
@@ -2050,12 +3643,18 @@ function Dashboard({ role }) {
             </form>
           </section>
           <section className="panel" id="recruiter-jobs">
-            <h2>Job Postings</h2>
+            <div className="section-heading">
+              <div>
+                <span className="eyebrow">Active &amp; Draft Openings</span>
+                <h2>Job Postings</h2>
+              </div>
+              <span className="table-count">{items.length} total</span>
+            </div>
             {items.length ? items.map((job) => (
-              <div className="job-select" key={job.id}>
+              <div className="job-select recruiter-job-item" key={job.id}>
                 <div>
                   <strong>{job.title}</strong>
-                  <span className="small-meta"> Â· {job.status} Â· {job.applications_count} applicants</span>
+                  <span className="small-meta"> · {job.status} · {job.applications_count} applicants</span>
                 </div>
                 <div className="card-actions">
                   <button className="button button-secondary" onClick={() => loadApplicants(job.id)}>View applicants</button>
@@ -2068,39 +3667,28 @@ function Dashboard({ role }) {
             )) : <p>No jobs posted yet.</p>}
           </section>
           <section className="panel" id="recruiter-pipeline">
-            <div className="section-heading"><div><span className="eyebrow">Applicant progress</span><h2>Hiring pipeline</h2></div><span className="table-count">{selectedJobId ? `${applicants.length} loaded` : "Choose a job"}</span></div>
-            {!selectedJobId && <p>Select "View applicants" on one of your jobs or pick a job below to load its pipeline.</p>}
-            {selectedJobId && <div className="pipeline-board">
-              {pipelineStages.map(([stage, label]) => {
-                const stageApplicants = applicants.filter((applicant) => applicant.status === stage);
-                return (
-                  <section className="pipeline-column" key={stage}>
-                    <div className="pipeline-column-heading"><strong>{label}</strong><span>{stageApplicants.length}</span></div>
-                    {stageApplicants.map((applicant) => (
-                      <article className="pipeline-card" key={applicant.id}>
-                        <strong>{applicant.candidate || "Candidate"}</strong>
-                        {applicant.email && <span className="applicant-email">{applicant.email}</span>}
-                        <span className="small-meta">{applicant.job_title}{applicant.match_score != null ? ` Â· ${Number(applicant.match_score).toFixed(0)}%` : ""}</span>
-                        {applicant.shortlist_source === "automatic" && <span className="status-badge status-badge-ai">Auto â‰¥70%</span>}
-                        <select
-                          aria-label={`Move ${applicant.candidate} to stage`}
-                          value={applicant.status}
-                          disabled={applicant.status === "withdrawn" || applicantActionBusy}
-                          onChange={(event) => updateApplicantStatus(applicant.id, event.target.value)}
-                        >
-                          {APPLICATION_STATUS_OPTIONS.map((opt) => (
-                            <option value={opt.value} key={opt.value} disabled={opt.value === "withdrawn" && applicant.status !== "withdrawn"}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </article>
-                    ))}
-                    {!stageApplicants.length && <span className="pipeline-empty">No applicants</span>}
-                  </section>
-                );
-              })}
-            </div>}
+            <SmartHiringPipeline
+              jobs={items}
+              onSelectCandidate={(cId) => setSelectedCandidate360Id(cId)}
+              onFeedback={handleChildFeedback}
+            />
+          </section>
+          <section className="panel" id="recruiter-offers">
+            <div className="section-heading">
+              <div>
+                <span className="eyebrow">Offer &amp; Joining Lifecycle</span>
+                <h2>Offers &amp; Onboarding Management</h2>
+              </div>
+            </div>
+            <OffersAndJoiningModal
+              role="recruiter"
+              applicationId={selectedApplicationIdForOffers}
+              onFeedback={handleChildFeedback}
+              onUpdated={() => {
+                setInterviewRefreshSignal((n) => n + 1);
+                if (selectedJobId) loadApplicants(selectedJobId);
+              }}
+            />
           </section>
           <section className="panel" id="recruiter-applicants">
             <div className="section-heading">
@@ -2375,6 +3963,30 @@ function Dashboard({ role }) {
                         <button
                           type="button"
                           className="button button-secondary button-small"
+                          onClick={() => setSelectedCandidate360Id(applicant.candidate_id || applicant.id)}
+                        >
+                          Candidate 360°
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
+                          onClick={() => {
+                            setSelectedApplicationIdForOffers(applicant.id);
+                            window.location.hash = "#recruiter-offers";
+                          }}
+                        >
+                          Offer / Onboarding
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
+                          onClick={() => setProctoringEvidenceModalState({ assignmentId: applicant.assignment_id || applicant.assessment_id, candidateName: applicant.candidate })}
+                        >
+                          Proctoring Evidence
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
                           onClick={() => downloadResume(applicant.resume_id ? { id: applicant.resume_id, original_filename: applicant.resume_filename || `${applicant.candidate}-resume` } : null)}
                         >
                           Download Resume
@@ -2462,6 +4074,7 @@ function Dashboard({ role }) {
             jobs={items}
             refreshSignal={interviewRefreshSignal}
             onOpenInterviewAction={(mode, interview) => setInterviewModalState({ mode, interview })}
+            onOpenScorecard={(interview) => setScorecardModalState(interview)}
             onNotificationsUpdated={() => setInterviewRefreshSignal((n) => n + 1)}
             onFeedback={handleChildFeedback}
           />
@@ -2498,6 +4111,36 @@ function Dashboard({ role }) {
               </div>
             )) : <p>No proctoring events recorded yet.</p>}
             <p className="small-meta">Proctoring alerts are for review only and do not automatically disqualify candidates.</p>
+          </section>
+          <section className="panel" id="recruiter-ai-copilot">
+            <AiHiringCopilot onFeedback={handleChildFeedback} />
+          </section>
+          <section className="panel" id="recruiter-tasks">
+            <RecruiterTasks onFeedback={handleChildFeedback} />
+          </section>
+          <section className="panel" id="recruiter-talent-pool">
+            <TalentPool
+              onSelectCandidate={(cId) => setSelectedCandidate360Id(cId)}
+              onFeedback={handleChildFeedback}
+            />
+          </section>
+          <section className="panel" id="recruiter-analytics">
+            <RecruitmentAnalytics onFeedback={handleChildFeedback} />
+          </section>
+          <section className="panel" id="recruiter-resume-studio">
+            <div className="section-heading">
+              <div>
+                <span className="eyebrow">Enterprise Sourcing</span>
+                <h2>AI Resume Studio</h2>
+              </div>
+            </div>
+            <ResumeStudio onFeedback={handleChildFeedback} />
+          </section>
+          <section className="panel" id="recruiter-demo-data">
+            <DemoDataManagement onFeedback={handleChildFeedback} />
+          </section>
+          <section className="panel" id="recruiter-qa-recording">
+            <QAScreenRecorder onFeedback={handleChildFeedback} />
           </section>
           </div>
           {assignModalOpen && (
@@ -2539,6 +4182,36 @@ function Dashboard({ role }) {
             onNotificationRetried={() => setInterviewRefreshSignal((n) => n + 1)}
             onFeedback={handleChildFeedback}
             actionBusy={applicantActionBusy}
+            onView360={(cId) => setSelectedCandidate360Id(cId)}
+            onViewOffers={(appId) => {
+              setSelectedApplicationIdForOffers(appId);
+              setSelectedApplicantDetail(null);
+              window.location.hash = "#recruiter-offers";
+            }}
+            onOpenScorecard={(iv) => setScorecardModalState(iv)}
+            onReviewProctoring={(data) => setProctoringEvidenceModalState(data)}
+          />
+          <Candidate360Modal
+            open={Boolean(selectedCandidate360Id)}
+            candidateId={selectedCandidate360Id}
+            onClose={() => setSelectedCandidate360Id(null)}
+            onFeedback={handleChildFeedback}
+          />
+          <ScorecardModal
+            open={Boolean(scorecardModalState)}
+            interview={scorecardModalState}
+            onClose={() => setScorecardModalState(null)}
+            onDecisionCompleted={() => {
+              setInterviewRefreshSignal((n) => n + 1);
+              if (selectedJobId) loadApplicants(selectedJobId);
+            }}
+            onFeedback={handleChildFeedback}
+          />
+          <ProctoringEvidenceModal
+            open={Boolean(proctoringEvidenceModalState)}
+            {...proctoringEvidenceModalState}
+            onClose={() => setProctoringEvidenceModalState(null)}
+            onFeedback={handleChildFeedback}
           />
           {decisionModalState && (
             <DecisionActionModal
@@ -2560,20 +4233,232 @@ function Dashboard({ role }) {
           )}
         </>}
         {role === "admin" && <>
-          <aside className="admin-sidebar">
-            <div className="admin-identity"><span className="admin-avatar">{(fullName || "A").slice(0, 1).toUpperCase()}</span><div><strong>{fullName}</strong><span>Platform admin</span></div></div>
-            <a className="active" href="#admin-overview">Dashboard</a>
-            <Link to="/jobs">Browse Jobs</Link>
-            <a href="#admin-users">Users Management</a>
-            <a href="#admin-jobs">Jobs Management</a>
-            <a href="#admin-question-bank">Question Bank</a>
-            <a href="#admin-interviews">Interviews</a>
-            <a href="#admin-notifications">Email Logs</a>
+          <aside className={`admin-sidebar ${sidebarCompact ? "compact-sidebar" : ""}`}>
+            <div className="admin-identity">
+              <span className="admin-avatar">{(fullName || "A").slice(0, 1).toUpperCase()}</span>
+              <div>
+                <strong>{fullName}</strong>
+                <span>Platform admin</span>
+              </div>
+            </div>
+
+            <div className="sidebar-group-collapsible-wrapper">
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.adminOverview ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("adminOverview")}
+                  aria-expanded={openGroups.adminOverview}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+                    Overview
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeAdminSection === "#admin-overview" ? "active" : ""}
+                    href="#admin-overview"
+                    onClick={() => setActiveAdminSection("#admin-overview")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+                    </span>
+                    Dashboard
+                  </a>
+                  <Link to="/jobs">
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                    </span>
+                    Browse Jobs
+                  </Link>
+                </div>
+              </div>
+
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.adminModeration ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("adminModeration")}
+                  aria-expanded={openGroups.adminModeration}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                    Platform Moderation
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeAdminSection === "#admin-users" ? "active" : ""}
+                    href="#admin-users"
+                    onClick={() => setActiveAdminSection("#admin-users")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                    </span>
+                    Users Management
+                  </a>
+                  <a
+                    className={activeAdminSection === "#admin-jobs" ? "active" : ""}
+                    href="#admin-jobs"
+                    onClick={() => setActiveAdminSection("#admin-jobs")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>
+                    </span>
+                    Jobs Management
+                  </a>
+                  <a
+                    className={activeAdminSection === "#admin-question-bank" ? "active" : ""}
+                    href="#admin-question-bank"
+                    onClick={() => setActiveAdminSection("#admin-question-bank")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+                    </span>
+                    Question Bank
+                  </a>
+                  <a
+                    className={activeAdminSection === "#admin-interviews" ? "active" : ""}
+                    href="#admin-interviews"
+                    onClick={() => setActiveAdminSection("#admin-interviews")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                    </span>
+                    Interviews
+                  </a>
+                </div>
+              </div>
+
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.adminMonitoring ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("adminMonitoring")}
+                  aria-expanded={openGroups.adminMonitoring}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                    Monitoring &amp; Audit
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeAdminSection === "#admin-notifications" ? "active" : ""}
+                    href="#admin-notifications"
+                    onClick={() => setActiveAdminSection("#admin-notifications")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+                    </span>
+                    Email Logs
+                  </a>
+                  <a
+                    className={activeAdminSection === "#admin-classification-analyzer" ? "active" : ""}
+                    href="#admin-classification-analyzer"
+                    onClick={() => setActiveAdminSection("#admin-classification-analyzer")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                    </span>
+                    Data Classification
+                  </a>
+                </div>
+              </div>
+
+              <div className={`sidebar-group sidebar-group-collapsible ${openGroups.adminTools ? "expanded" : "collapsed"}`}>
+                <button
+                  type="button"
+                  className="sidebar-group-header-btn"
+                  onClick={() => toggleGroup("adminTools")}
+                  aria-expanded={openGroups.adminTools}
+                >
+                  <span className="sidebar-group-header-title">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                    Administration &amp; Tools
+                  </span>
+                  <span className="sidebar-chevron" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </button>
+                <div className="sidebar-group-items">
+                  <a
+                    className={activeAdminSection === "#admin-support" ? "active" : ""}
+                    href="#admin-support"
+                    onClick={() => setActiveAdminSection("#admin-support")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                    </span>
+                    Support Management
+                  </a>
+                  <a
+                    className={activeAdminSection === "#admin-demo-data" ? "active" : ""}
+                    href="#admin-demo-data"
+                    onClick={() => setActiveAdminSection("#admin-demo-data")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+                    </span>
+                    Demo &amp; Test Data
+                  </a>
+                  <a
+                    className={activeAdminSection === "#admin-qa-recording" ? "active" : ""}
+                    href="#admin-qa-recording"
+                    onClick={() => setActiveAdminSection("#admin-qa-recording")}
+                  >
+                    <span className="sidebar-nav-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="3" fill="currentColor"></circle></svg>
+                    </span>
+                    QA Screen Recording
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="sidebar-compact-toggle-btn"
+              onClick={() => setSidebarCompact((prev) => !prev)}
+              title={sidebarCompact ? "Expand sidebar navigation" : "Collapse to compact sidebar"}
+              aria-label={sidebarCompact ? "Expand sidebar navigation" : "Collapse to compact sidebar"}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                {sidebarCompact ? (
+                  <polyline points="13 17 18 12 13 7"></polyline>
+                ) : (
+                  <polyline points="11 17 6 12 11 7"></polyline>
+                )}
+              </svg>
+              <span className="sidebar-compact-text">{sidebarCompact ? "Expand" : "Compact"}</span>
+            </button>
+
             <button type="button" className="admin-logout" onClick={logout}>Log out</button>
           </aside>
-          <div className="admin-main">
+          <div className="admin-main" style={{ "--admin-dashboard-zoom": `${dashboardZoom}%` }}>
             <section className="admin-overview" id="admin-overview">
-              <div className="section-heading"><div><span className="eyebrow">Platform overview</span><h2>Dashboard insights</h2></div><span className="live-indicator">Live database</span></div>
+              <div className="section-heading">
+                <div><span className="eyebrow">Platform overview</span><h2>Dashboard insights</h2></div>
+                <div className="admin-overview-actions">
+                  <span className="live-indicator">Live database</span>
+                  <div className="dashboard-zoom-controls" role="group" aria-label="Dashboard zoom controls">
+                    <button type="button" aria-label="Zoom out dashboard" title="Zoom out" disabled={dashboardZoom <= 90} onClick={() => setDashboardZoom((zoom) => Math.max(90, zoom - 5))}>−</button>
+                    <span aria-live="polite">{dashboardZoom}%</span>
+                    <button type="button" aria-label="Zoom in dashboard" title="Zoom in" disabled={dashboardZoom >= 115} onClick={() => setDashboardZoom((zoom) => Math.min(115, zoom + 5))}>+</button>
+                    <button type="button" aria-label="Reset dashboard zoom" title="Reset zoom" disabled={dashboardZoom === 100} onClick={() => setDashboardZoom(100)}>Reset</button>
+                  </div>
+                </div>
+              </div>
               {systemStatus && (
                 <div className="badge-row" style={{ marginBottom: "14px" }}>
                   <span className={`status-badge ${systemStatus.smtp_configured ? "status-badge-success" : "status-badge-danger"}`}>
@@ -2587,19 +4472,52 @@ function Dashboard({ role }) {
                   </span>
                 </div>
               )}
-              <div className="stats-grid">
+              <div className="stats-grid admin-stats-grid">
                 {[
-                  ["users", "Total users", "ðŸ‘¥"],
-                  ["candidates", "Candidates", "ðŸŽ“"],
-                  ["recruiters", "Recruiters", "ðŸ¢"],
-                  ["jobs", "Total jobs", "ðŸ’¼"],
-                  ["active_jobs", "Active jobs", "ðŸ“‹"],
-                  ["applications", "Applications", "ðŸ“"],
-                ].map(([key, label, icon], index) => (
+                  [
+                    "users",
+                    "Total users",
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>,
+                    "Registered platform accounts"
+                  ],
+                  [
+                    "candidates",
+                    "Candidates",
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"></path><path d="M6 12v5c3 3 9 3 12 0v-5"></path></svg>,
+                    "Active job seekers"
+                  ],
+                  [
+                    "recruiters",
+                    "Recruiters",
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>,
+                    "Talent acquisition partners"
+                  ],
+                  [
+                    "jobs",
+                    "Total jobs",
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>,
+                    "Platform job requisitions"
+                  ],
+                  [
+                    "active_jobs",
+                    "Active jobs",
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 14 14"></polyline></svg>,
+                    "Currently accepting applicants"
+                  ],
+                  [
+                    "applications",
+                    "Applications",
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>,
+                    "Total candidate submissions"
+                  ],
+                ].map(([key, label, icon, hint], index) => (
                   <div className={`stat-card stat-card-${index + 1}`} key={key}>
-                    
+                    <div className="stat-card-header">
+                      <span className="stat-card-label">{label}</span>
+                      <span className="stat-card-icon-pill" aria-hidden="true">{icon}</span>
+                    </div>
                     <AnimatedNumber value={stats?.[key] ?? 0} />
-                    <span>{label}</span>
+                    <span className="stat-card-hint">{hint}</span>
                   </div>
                 ))}
               </div>
@@ -2713,9 +4631,40 @@ function Dashboard({ role }) {
             </section>
             <AdminQuestionBank onFeedback={handleChildFeedback} />
             <AdminInterviewsAndNotifications onFeedback={handleChildFeedback} />
+            <section className="panel admin-table-panel" id="admin-support">
+              <AdminSupportManagement embedded />
+            </section>
+            <section className="panel admin-table-panel" id="admin-demo-data">
+              <DemoDataManagement onFeedback={handleChildFeedback} />
+            </section>
+            <section className="panel admin-table-panel" id="admin-qa-recording">
+              <QAScreenRecorder onFeedback={handleChildFeedback} />
+            </section>
+            <section className="panel admin-table-panel" id="admin-classification-analyzer">
+              <DataClassificationAnalyzer onFeedback={handleChildFeedback} />
+            </section>
           </div>
         </>}
       </div>
+    </main>
+  );
+}
+
+function SupportPage() {
+  const { token, role } = useAuth();
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+  if (role === "admin") {
+    return (
+      <main className="dashboard-page admin-support-page">
+        <AdminSupportManagement />
+      </main>
+    );
+  }
+  return (
+    <main className="dashboard-page support-page-container">
+      <SupportCenter role={role} />
     </main>
   );
 }
@@ -2724,6 +4673,7 @@ export default function App() {
   return (
     <>
       <Navbar />
+      <CandidateChatbot />
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/jobs" element={<JobsPage />} />
@@ -2738,6 +4688,7 @@ export default function App() {
         <Route path="/candidate" element={<Dashboard role="candidate" />} />
         <Route path="/recruiter" element={<Dashboard role="recruiter" />} />
         <Route path="/admin" element={<Dashboard role="admin" />} />
+        <Route path="/support" element={<SupportPage />} />
         <Route path="*" element={<main className="placeholder-page"><h1>Page not found</h1></main>} />
       </Routes>
     </>

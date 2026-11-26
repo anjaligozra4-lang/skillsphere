@@ -193,13 +193,17 @@ export default function RecruiterAssessmentResults({ jobs = [], refreshSignal = 
                       <span>{row.submitted_at ? new Date(row.submitted_at).toLocaleDateString() : "Not submitted"}</span>
                     </td>
                     <td data-label="Score">
-                      <strong>{row.obtained_marks != null ? row.obtained_marks : "—"}</strong>
+                      <strong>
+                        {row.obtained_marks != null && isSubmitted
+                          ? `${row.obtained_marks} / ${row.total_marks}`
+                          : "Not submitted"}
+                      </strong>
                     </td>
                     <td data-label="Total Marks">
                       <span>{row.total_marks}</span>
                     </td>
                     <td data-label="Percentage">
-                      <span>{row.percentage != null ? `${Number(row.percentage).toFixed(1)}%` : "—"}</span>
+                      <span>{row.percentage != null && isSubmitted ? `${Number(row.percentage).toFixed(1)}%` : "—"}</span>
                     </td>
                     <td data-label="Result">
                       <span className={resultBadgeClass}>
@@ -218,7 +222,7 @@ export default function RecruiterAssessmentResults({ jobs = [], refreshSignal = 
                         </button>
                         {row.test_status !== "submitted" && (
                           <button type="button" className="button button-small" onClick={() => resendInvite(row.assignment_id)}>
-                            {row.invitation_status === "failed" ? "Retry Email" : "Resend"}
+                            {row.test_status === "expired" ? "Resend / Extend" : row.invitation_status === "failed" ? "Retry Email" : "Resend"}
                           </button>
                         )}
                         {recordings.filter((item) => item.assignment_id === row.assignment_id && item.status === "uploaded").map((item) => (
@@ -283,45 +287,101 @@ export default function RecruiterAssessmentResults({ jobs = [], refreshSignal = 
                     </ul>
                   </div>
                 )}
+                {detail.test_status !== "submitted" && (
+                  <div className="subpanel not-attempted-banner" style={{ margin: "14px 0", border: "1px solid #cbd5e1", background: "#f8fafc", borderRadius: "8px", padding: "12px 16px" }}>
+                    <h4 style={{ margin: "0 0 4px 0", color: "#334155" }}>
+                      {detail.test_status === "expired"
+                        ? "Assessment Expired — Not Attempted"
+                        : detail.test_status === "started"
+                        ? "Assessment In Progress — Incomplete"
+                        : "Assessment Not Attempted"}
+                    </h4>
+                    <p className="small-meta" style={{ margin: 0, color: "#64748b" }}>
+                      {detail.test_status === "expired"
+                        ? "The candidate did not submit this assessment before the deadline. Questions are shown below for recruiter review and are not graded as failed."
+                        : detail.test_status === "started"
+                        ? "The candidate has started this assessment but has not yet completed submission."
+                        : "The candidate has not yet begun this assessment."}
+                    </p>
+                  </div>
+                )}
                 <div className="assessment-review-list">
-                  {(detail.questions || []).map((q) => (
-                    <div className={`review-q-item ${q.is_correct ? "is-correct" : "is-wrong"}`} key={q.id}>
-                      <div className="review-q-head">
-                        <strong>Q{q.order_index}. {q.skill} ({q.difficulty} · {q.marks_awarded}/{q.marks}m)</strong>
-                        <span>{q.is_correct ? "✓ Correct" : "✕ Incorrect"}</span>
-                      </div>
-                      <p>{q.question_text}</p>
-                      {q.instructions && <p className="small-meta" style={{ fontStyle: "italic" }}>Instructions: {q.instructions}</p>}
-                      {q.video_recordings?.length > 0 ? (
-                        <div style={{ marginTop: "10px" }}>
-                          <strong style={{ fontSize: "13px", display: "block", marginBottom: "6px", color: "#2563eb" }}>🎥 Candidate Video Response:</strong>
-                          {q.video_recordings.map((vid) => (
-                            <div key={vid.id} style={{ marginBottom: "8px" }}>
-                              <video
-                                controls
-                                playsInline
-                                src={vid.cloudinary_secure_url}
-                                style={{ width: "100%", maxHeight: "280px", borderRadius: "8px", background: "#000" }}
-                              >
-                                Your browser does not support video playback.
-                              </video>
-                              <span className="small-meta" style={{ display: "block", color: "#64748b" }}>
-                                Duration: {vid.duration || 0}s · Size: {((vid.file_size || 0) / (1024 * 1024)).toFixed(2)} MB · Cloudinary ID: {vid.cloudinary_public_id}
-                              </span>
-                            </div>
-                          ))}
+                  {(detail.questions || []).map((q) => {
+                    const isSubmitted = detail.test_status === "submitted";
+                    const isAnswered = Boolean(q.is_answered || q.selected_option_index != null);
+                    let itemClass = "review-q-item";
+                    let statusBadge = null;
+
+                    if (!isSubmitted) {
+                      itemClass += " is-neutral";
+                      statusBadge = (
+                        <span className="status-badge status-badge-neutral" style={{ background: "#f1f5f9", color: "#475569", border: "1px solid #cbd5e1" }}>
+                          Not Attempted
+                        </span>
+                      );
+                    } else if (!isAnswered) {
+                      itemClass += " is-neutral";
+                      statusBadge = (
+                        <span className="status-badge status-badge-neutral" style={{ background: "#f1f5f9", color: "#475569", border: "1px solid #cbd5e1" }}>
+                          Unanswered
+                        </span>
+                      );
+                    } else if (q.is_correct) {
+                      itemClass += " is-correct";
+                      statusBadge = <span className="status-badge status-badge-success">✓ Correct</span>;
+                    } else {
+                      itemClass += " is-wrong";
+                      statusBadge = <span className="status-badge status-badge-danger">✕ Incorrect</span>;
+                    }
+
+                    return (
+                      <div className={itemClass} key={q.id}>
+                        <div className="review-q-head">
+                          <strong>Q{q.order_index}. {q.skill} ({q.difficulty} · {q.marks_awarded || 0}/{q.marks}m)</strong>
+                          {statusBadge}
                         </div>
-                      ) : q.question_type === "video" ? (
-                        <p className="small-meta" style={{ color: "#b45309", marginTop: "8px" }}>
-                          No video recording submitted for this question.
-                        </p>
-                      ) : (
-                        <p className="small-meta">
-                          Candidate selected: <strong>{q.selected_option_index != null ? q.options[q.selected_option_index] : "Unanswered"}</strong> · Correct answer: <strong>{q.options[q.correct_option_index]}</strong>
-                        </p>
-                      )}
-                    </div>
-                  ))}
+                        <p>{q.question_text}</p>
+                        {q.instructions && <p className="small-meta" style={{ fontStyle: "italic" }}>Instructions: {q.instructions}</p>}
+                        {q.video_recordings?.length > 0 ? (
+                          <div style={{ marginTop: "10px" }}>
+                            <strong style={{ fontSize: "13px", display: "block", marginBottom: "6px", color: "var(--primary-dark)" }}>🎥 Candidate Video Response:</strong>
+                            {q.video_recordings.map((vid) => (
+                              <div key={vid.id} style={{ marginBottom: "8px" }}>
+                                <video
+                                  controls
+                                  playsInline
+                                  src={vid.cloudinary_secure_url}
+                                  style={{ width: "100%", maxHeight: "280px", borderRadius: "8px", background: "#000" }}
+                                >
+                                  Your browser does not support video playback.
+                                </video>
+                                <span className="small-meta" style={{ display: "block", color: "#64748b" }}>
+                                  Duration: {vid.duration || 0}s · Size: {((vid.file_size || 0) / (1024 * 1024)).toFixed(2)} MB · Cloudinary ID: {vid.cloudinary_public_id}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : q.question_type === "video" ? (
+                          <p className="small-meta" style={{ color: "#b45309", marginTop: "8px" }}>
+                            No video recording submitted for this question.
+                          </p>
+                        ) : (
+                          <p className="small-meta">
+                            Candidate selected:{" "}
+                            <strong>
+                              {q.selected_option_index != null && q.options && q.options[q.selected_option_index]
+                                ? q.options[q.selected_option_index]
+                                : isSubmitted
+                                ? "Unanswered"
+                                : "Not Attempted"}
+                            </strong>
+                            {" · "}
+                            Correct answer: <strong>{q.options ? q.options[q.correct_option_index] : "—"}</strong>
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

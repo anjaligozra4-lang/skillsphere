@@ -81,7 +81,43 @@ describe("RecruiterAssessmentResults component", () => {
     // Verify pending candidate row
     expect(screen.getByText("Pooja Sharma")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
-    expect(screen.getByText("Not submitted")).toBeInTheDocument();
+    expect(screen.getAllByText("Not submitted").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("renders expired candidate row with Resend / Extend action button", async () => {
+    const expiredResults = [
+      {
+        assignment_id: 103,
+        candidate_name: "Aman Gupta",
+        candidate_email: "aman@example.com",
+        job_title: "Python Developer",
+        assessment_title: "Python Level 1 Test",
+        assigned_at: "2026-11-10T10:00:00Z",
+        submitted_at: null,
+        obtained_marks: null,
+        total_marks: 10,
+        passing_marks: 5,
+        percentage: null,
+        is_passed: null,
+        result_status: null,
+        test_status: "expired",
+        invitation_status: "sent",
+        proctoring_event_count: 0,
+      },
+    ];
+
+    api.get.mockImplementation((path) => {
+      if (path === "/api/recruiter/assessment-results") {
+        return Promise.resolve({ data: expiredResults });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    render(<RecruiterAssessmentResults jobs={mockJobs} />);
+
+    expect(await screen.findByText("Aman Gupta")).toBeInTheDocument();
+    expect(screen.getByText("Expired", { selector: "span" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resend / Extend" })).toBeInTheDocument();
   });
 
   it("opens View Answers modal with detailed questions and proctoring status", async () => {
@@ -127,5 +163,61 @@ describe("RecruiterAssessmentResults component", () => {
     expect(await screen.findByRole("dialog", { name: "Candidate Assessment Result Details" })).toBeInTheDocument();
     expect(screen.getByText("What is list comprehension?")).toBeInTheDocument();
     expect(screen.getByText("Clean (0 warnings)")).toBeInTheDocument();
+    expect(screen.getByText("✓ Correct")).toBeInTheDocument();
+  });
+
+  it("opens View Answers modal for unsubmitted/expired test showing Not Attempted banner and neutral badge without false Incorrect", async () => {
+    const unsubmittedDetail = {
+      assignment_id: 104,
+      candidate_name: "Sneha Patel",
+      candidate_email: "sneha@example.com",
+      job_title: "aiml",
+      assessment_title: "Python Skills Assessment",
+      total_marks: 13,
+      passing_marks: 7,
+      test_status: "expired",
+      is_submitted: false,
+      obtained_marks: null,
+      percentage: null,
+      result_status: null,
+      questions: [
+        {
+          id: 11,
+          order_index: 1,
+          skill: "Python",
+          difficulty: "Easy",
+          question_text: "What is a lambda function?",
+          options: ["Anonymous function", "Named function", "Loop", "Class"],
+          selected_option_index: null,
+          correct_option_index: 0,
+          marks: 1,
+          marks_awarded: 0,
+          is_answered: false,
+          is_correct: null,
+        },
+      ],
+      proctoring_events: [],
+    };
+
+    api.get.mockImplementation((path) => {
+      if (path === "/api/recruiter/assessment-results") {
+        return Promise.resolve({ data: [unsubmittedDetail] });
+      }
+      if (path === "/api/recruiter/assessment-results/104") {
+        return Promise.resolve({ data: unsubmittedDetail });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    render(<RecruiterAssessmentResults jobs={mockJobs} />);
+
+    expect(await screen.findByText("Sneha Patel")).toBeInTheDocument();
+    const viewBtn = screen.getByRole("button", { name: "View Answers" });
+    fireEvent.click(viewBtn);
+
+    expect(await screen.findByRole("dialog", { name: "Candidate Assessment Result Details" })).toBeInTheDocument();
+    expect(screen.getByText("Assessment Expired — Not Attempted")).toBeInTheDocument();
+    expect(screen.getByText("Not Attempted", { selector: "span" })).toBeInTheDocument();
+    expect(screen.queryByText("✕ Incorrect")).not.toBeInTheDocument();
   });
 });

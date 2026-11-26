@@ -11,8 +11,12 @@ from app.assessment_router import (
     recruiter_assessment_router,
     recruiter_question_bank_router,
 )
+from app.chatbot_router import assistant_router, chatbot_router
 from app.core.config import get_settings
 from app.database import SessionLocal, engine
+from app.demo_data_router import demo_data_router
+from app.qa_recordings_router import qa_recordings_router
+from app.classification_analyzer_router import classification_analyzer_router
 from app.interview_router import (
     admin_interview_router,
     candidate_interview_router,
@@ -21,6 +25,23 @@ from app.interview_router import (
 from app.livekit_router import livekit_router
 from app.models import Base
 from app.question_bank_seed import ensure_platform_defaults
+from app.recruitment_workflow_router import (
+    analytics_router,
+    automation_router,
+    candidate_360_router,
+    copilot_router,
+    joining_router,
+    notifications_router,
+    offer_router,
+    onboarding_router,
+    pipeline_router,
+    proctoring_router,
+    resume_studio_router,
+    scorecard_router,
+    scorecards_alias_router,
+    talent_pool_router,
+    tasks_router,
+)
 from app.routers import (
     admin_router,
     application_router,
@@ -34,6 +55,7 @@ from app.routers import (
     resume_router,
 )
 from app.seed import ensure_admin
+from app.support_router import support_router
 
 
 logger = logging.getLogger("skillsphere.main")
@@ -108,6 +130,27 @@ for router in (
     match_router,
     assessment_router,
     livekit_router,
+    chatbot_router,
+    assistant_router,
+    support_router,
+    resume_studio_router,
+    proctoring_router,
+    scorecard_router,
+    scorecards_alias_router,
+    offer_router,
+    onboarding_router,
+    joining_router,
+    pipeline_router,
+    candidate_360_router,
+    copilot_router,
+    tasks_router,
+    talent_pool_router,
+    automation_router,
+    analytics_router,
+    notifications_router,
+    demo_data_router,
+    qa_recordings_router,
+    classification_analyzer_router,
 ):
     app.include_router(router)
 

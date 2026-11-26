@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import LiveInterviewRoom from "./LiveInterviewRoom";
 import VideoAssessmentPortal from "./VideoAssessmentPortal";
 import RecruiterAssessments from "./RecruiterAssessments";
+import { Room } from "livekit-client";
 
 vi.mock("../api", () => ({
   default: {
@@ -154,6 +155,44 @@ describe("LiveInterviewRoom Component", () => {
 
     expect(await screen.findByText(/Waiting for Recruiter Admission/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Leave Waiting Room/i })).toBeInTheDocument();
+  });
+
+  it("does not treat a failed LiveKit connection as an active interview", async () => {
+    const room = {
+      on: vi.fn(),
+      connect: vi.fn().mockRejectedValue(new Error("LiveKit unavailable")),
+      disconnect: vi.fn().mockResolvedValue(),
+      localParticipant: { setCameraEnabled: vi.fn(), setMicrophoneEnabled: vi.fn() },
+      remoteParticipants: new Map(),
+    };
+    Room.mockImplementation(function mockRoom() { return room; });
+    api.get.mockImplementation((url) => {
+      if (url.includes("/session-status")) {
+        return Promise.resolve({ data: { status: "scheduled", candidate_admitted: true, is_recruiter: false } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    api.post.mockImplementation((url) => {
+      if (url.includes("/waiting-room/join")) return Promise.resolve({ data: { admitted: true } });
+      if (url.includes("/livekit-token")) {
+        return Promise.resolve({ data: { token: "test-token", livekit_url: "wss://livekit.test", room_name: "room-test" } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/live-interview/42"]}>
+        <Routes>
+          <Route path="/live-interview/:interviewId" element={<LiveInterviewRoom />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /Enter Waiting Room/i }));
+    expect(await screen.findByText(/LiveKit unavailable/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /End Interview/i })).not.toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalledWith(expect.stringContaining("/recording/start"));
+    expect(room.disconnect).toHaveBeenCalled();
   });
 });
 

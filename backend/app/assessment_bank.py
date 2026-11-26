@@ -1319,5 +1319,85 @@ QUESTION_BANK: list[dict] = [
         "correct_index": 0,
         "explanation": "Partial indexes exclude irrelevant rows, shrinking index size and write overhead.",
     },
+    # --- RESPONSIVE DESIGN ---
+    {
+        "skill_tag": "Responsive Design",
+        "difficulty": "basic",
+        "question": "Which `<meta>` tag is essential in HTML documents to ensure proper responsive scaling and viewport dimensions on mobile devices?",
+        "options": [
+            '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
+            '<meta name="responsive" content="true">',
+            '<meta name="screen" content="scale=auto, width=full">',
+            '<meta name="device" content="mobile=yes, desktop=yes">',
+        ],
+        "correct_index": 0,
+        "explanation": "The `<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">` tag instructs mobile browsers to match screen width in device-independent pixels and set a 1:1 initial zoom level.",
+    },
+    {
+        "skill_tag": "Responsive Design",
+        "difficulty": "intermediate",
+        "question": "In mobile-first responsive CSS, which media query strategy is considered standard practice?",
+        "options": [
+            "Base styles target mobile screens without media queries, and `min-width` queries progressively enhance layouts as viewport width increases",
+            "Base styles target desktop screens, and `max-width` queries strip down layouts for mobile devices",
+            "All screen sizes must have separate `@media screen and (exact-width: Xpx)` declarations",
+            "Only `orientation: portrait` and `orientation: landscape` queries should define layout rules",
+        ],
+        "correct_index": 0,
+        "explanation": "Mobile-first development defines default styles for mobile and uses `min-width` breakpoints to add desktop layout complexity.",
+    },
+    {
+        "skill_tag": "Responsive Design",
+        "difficulty": "intermediate",
+        "question": "Which modern CSS function allows creating fluid typography or spacing that scales smoothly between minimum and maximum bounds without multiple media queries?",
+        "options": [
+            "clamp(MIN, VAL, MAX)",
+            "calc-scale(MIN, MAX)",
+            "range(MIN, VAL, MAX)",
+            "fit-content(MIN, MAX)",
+        ],
+        "correct_index": 0,
+        "explanation": "CSS `clamp(MIN, VAL, MAX)` constrains a scalable value between an absolute floor and ceiling (e.g., `clamp(1rem, 2.5vw, 2rem)`).",
+    },
+    {
+        "skill_tag": "Responsive Design",
+        "difficulty": "advanced",
+        "question": "How do CSS Container Queries (`@container`) differ from standard CSS Media Queries (`@media`) in modern responsive component design?",
+        "options": [
+            "Container queries evaluate styles based on the size of an ancestor container element rather than the entire browser viewport",
+            "Container queries can only apply styles to `<canvas>` or `<iframe>` elements",
+            "Container queries run in a web worker thread to prevent layout thrashing",
+            "Container queries can only change element opacity and background colors, not layout dimensions",
+        ],
+        "correct_index": 0,
+        "explanation": "Container queries allow self-contained responsive components to adapt according to their parent container's width regardless of screen resolution.",
+    },
+    # --- ADDITIONAL HTML SEMANTICS & ACCESSIBILITY ---
+    {
+        "skill_tag": "HTML",
+        "difficulty": "intermediate",
+        "question": "Which semantic HTML5 element represents self-contained content that is independently distributable or reusable, such as a blog post, article, or forum thread?",
+        "options": [
+            "<article>",
+            "<section>",
+            "<aside>",
+            "<div>",
+        ],
+        "correct_index": 0,
+        "explanation": "The `<article>` element represents a complete, self-contained composition in a document, page, application, or site that is independently distributable or reusable.",
+    },
+    {
+        "skill_tag": "HTML",
+        "difficulty": "intermediate",
+        "question": "Why should every form `<input>` element be explicitly associated with a `<label>` element using the `for` and `id` attributes?",
+        "options": [
+            "It provides screen readers with accessible form control descriptions and expands the clickable target area for users",
+            "It automatically prevents SQL injection attacks in input fields",
+            "Browsers reject form submissions if `<label>` tags are omitted",
+            "It forces the browser to validate email formats without JavaScript",
+        ],
+        "correct_index": 0,
+        "explanation": "Associating labels improves accessibility for screen readers and allows clicking the label text to focus the associated input control.",
+    },
 ]
 

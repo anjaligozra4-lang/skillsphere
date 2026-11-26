@@ -15,6 +15,7 @@ from app.models import (
     AssessmentRecording,
     AssessmentResult,
     Company,
+    Interview,
     Job,
     LoginOtpChallenge,
     ResumeAnalysis,
@@ -991,12 +992,12 @@ def test_expired_assignment_timeout_auto_submit_and_smtp_failure_handling(
 
     # Checking status triggers automatic backend evaluation on timeout
     after_timeout = client.get(f"/api/assessments/{token}", headers=cand_headers).json()
-    assert after_timeout["test_status"] == "submitted"
-    assert set(after_timeout) == {"test_status", "result"}
-    assert set(after_timeout["result"]) == {"message"}
-    for hidden_field in ("obtained_marks", "total_marks", "passing_marks", "is_passed", "result_message", "questions"):
-        assert hidden_field not in after_timeout["result"]
-    assert "message" in after_timeout["result"]
+    assert after_timeout["test_status"] == "expired"
+    assert "result" not in after_timeout
+    with database() as db:
+        assign_row = db.get(AssessmentAssignment, assignment_id)
+        assert assign_row.submitted_automatically is True
+        assert assign_row.submitted_at is None
 
 
 def test_applicant_status_history_filters_sorting_and_admin_system_status(
@@ -1311,7 +1312,7 @@ def test_step2_email_templates_non_blocking_logging_retry_and_secret_scrubbing(
             notes_for_candidate="Prepare architecture notes.",
             cancellation_reason="Panel availability changed." if ntype == "interview_cancelled" else None,
         )
-        assert "Technical Panel" in subj
+        assert "Full Stack Engineer" in subj
         assert expected_phrase in text_body.lower()
         assert "SkillSphere" in html_body
         assert "Asia/Kolkata" in text_body
@@ -1709,6 +1710,91 @@ def test_step3_selection_rejection_decision_apis_rbac_history_and_notifications(
     assert client.post(f"/api/recruiter/applications/{app4_id}/select", json={}, headers=rec_headers).status_code == 409
 
 
+def test_feedback_cannot_complete_unended_livekit_interview(client: TestClient, database, smtp_outbox) -> None:
+    recruiter_headers, job_id = _setup_approved_job(
+        client, database, smtp_outbox, recruiter_email="feedback-guard-rec@example.com"
+    )
+    candidate_token = register_and_login(client, "feedback-guard-cand@example.com", "candidate", smtp_outbox)
+    candidate_headers = {"Authorization": f"Bearer {candidate_token}"}
+    application_id = client.post(f"/api/jobs/{job_id}/apply", headers=candidate_headers).json()["id"]
+    scheduled_at = (utc_now() + timedelta(days=2)).replace(microsecond=0).isoformat()
+    scheduled = client.post(
+        f"/api/recruiter/applications/{application_id}/interviews",
+        json={"interview_mode": "online", "scheduled_at": scheduled_at,
+              "meeting_link": "https://meet.example.com/feedback-guard"},
+        headers=recruiter_headers,
+    )
+    assert scheduled.status_code == 201
+    interview_id = scheduled.json()["interview"]["id"]
+
+    response = client.post(
+        f"/api/recruiter/interviews/{interview_id}/feedback",
+        json={"feedback": "Premature", "rating": 5, "status": "completed"},
+        headers=recruiter_headers,
+    )
+    assert response.status_code == 409
+    assert "live room has ended" in response.json()["detail"]
+    with database() as db:
+        interview = db.get(Interview, interview_id)
+        assert interview.status == "scheduled"
+        assert interview.feedback is None
+        assert interview.completed_at is None
+
+
+def test_ended_livekit_interview_accepts_feedback_and_outcome(client: TestClient, database, smtp_outbox) -> None:
+    recruiter_headers, job_id = _setup_approved_job(
+        client, database, smtp_outbox, recruiter_email="feedback-ended-rec@example.com"
+    )
+    candidate_token = register_and_login(client, "feedback-ended-cand@example.com", "candidate", smtp_outbox)
+    candidate_headers = {"Authorization": f"Bearer {candidate_token}"}
+    application_id = client.post(f"/api/jobs/{job_id}/apply", headers=candidate_headers).json()["id"]
+    scheduled_at = (utc_now() + timedelta(days=2)).replace(microsecond=0).isoformat()
+    scheduled = client.post(
+        f"/api/recruiter/applications/{application_id}/interviews",
+        json={"interview_mode": "online", "scheduled_at": scheduled_at,
+              "meeting_link": "https://meet.example.com/feedback-ended"},
+        headers=recruiter_headers,
+    )
+    assert scheduled.status_code == 201
+    interview_id = scheduled.json()["interview"]["id"]
+
+    # Model a persisted ended-session state; this does not create a LiveKit session or recording.
+    ended_at = utc_now()
+    with database() as db:
+        interview = db.get(Interview, interview_id)
+        interview.started_at = ended_at - timedelta(minutes=30)
+        interview.ended_at = ended_at
+        interview.completed_at = ended_at
+        interview.status = "completed"
+        db.commit()
+
+    response = client.post(
+        f"/api/recruiter/interviews/{interview_id}/feedback",
+        json={"feedback": "Strong interview", "rating": 5,
+              "recommendation": "strong_hire", "status": "completed"},
+        headers=recruiter_headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+    assert response.json()["feedback"] == "Strong interview"
+    assert response.json()["recommendation"] == "strong_hire"
+    with database() as db:
+        interview = db.get(Interview, interview_id)
+        assert interview.status == "completed"
+        assert interview.feedback == "Strong interview"
+        assert interview.rating == 5
+        assert interview.recommendation == "strong_hire"
+        assert interview.completed_at is not None
+    assert client.put(
+        f"/api/recruiter/interviews/{interview_id}/reschedule",
+        json={"scheduled_at": (utc_now() + timedelta(days=3)).isoformat()},
+        headers=recruiter_headers,
+    ).status_code == 409
+    assert client.post(
+        f"/api/recruiter/interviews/{interview_id}/cancel", json={}, headers=recruiter_headers
+    ).status_code == 409
+
+
 def test_step4_interview_management_notifications_retry_and_admin_oversight(
     client: TestClient, database, smtp_outbox, monkeypatch
 ) -> None:
@@ -1804,7 +1890,7 @@ def test_step4_interview_management_notifications_retry_and_admin_oversight(
     assert r1_data["interview"]["application_status"] == "interview"
     assert r1_data["notification_status"] == "sent"
     assert len(smtp_outbox) == 1
-    assert "Interview Scheduled" in smtp_outbox[0]["subject"]
+    assert "Interview Invitation" in smtp_outbox[0]["subject"]
 
     # Double-booking exact same round & timestamp is rejected
     assert client.post(
@@ -1937,19 +2023,15 @@ def test_step4_interview_management_notifications_retry_and_admin_oversight(
         },
         headers=rec1_headers,
     )
-    assert fb_res.status_code == 200
-    assert fb_res.json()["status"] == "completed"
-    assert fb_res.json()["rating"] == 5
-    assert fb_res.json()["recommendation"] == "strong_hire"
-    assert fb_res.json()["final_outcome"] == "strong_hire"
-    assert fb_res.json()["completed_at"] is not None
-    # Completed interviews cannot be rescheduled or cancelled
-    assert client.put(
-        f"/api/recruiter/interviews/{int1_id}/reschedule",
-        json={"scheduled_at": future_dt3},
-        headers=rec1_headers,
-    ).status_code == 409
-    assert client.post(f"/api/recruiter/interviews/{int1_id}/cancel", json={}, headers=rec1_headers).status_code == 409
+    assert fb_res.status_code == 409
+    assert "live room has ended" in fb_res.json()["detail"]
+    # Feedback cannot turn an unended LiveKit room into a completed interview.
+    from app.models import Interview
+    with database() as db:
+        interview = db.get(Interview, int1_id)
+        assert interview.status == "rescheduled"
+        assert interview.feedback is None
+        assert interview.completed_at is None
 
     # 8. Cancel Round 2 -> sends cancellation notification; repeated cancel -> no duplicate email; modifying cancelled -> 409
     smtp_outbox.clear()
@@ -2066,9 +2148,10 @@ def test_step4_interview_management_notifications_retry_and_admin_oversight(
     admin_all = client.get("/api/admin/interviews", headers=admin_headers)
     assert admin_all.status_code == 200
     assert admin_all.json()["total"] == 3
-    assert admin_all.json()["counts_by_status"]["completed"] == 1
+    assert admin_all.json()["counts_by_status"].get("completed", 0) == 0
     assert admin_all.json()["counts_by_status"]["cancelled"] == 1
     assert admin_all.json()["counts_by_status"]["scheduled"] == 1
+    assert admin_all.json()["counts_by_status"]["rescheduled"] == 1
 
     admin_detail = client.get(f"/api/admin/interviews/{int1_id}", headers=admin_headers)
     assert admin_detail.status_code == 200
@@ -2077,7 +2160,10 @@ def test_step4_interview_management_notifications_retry_and_admin_oversight(
     admin_summary = client.get("/api/admin/interviews/summary", headers=admin_headers)
     assert admin_summary.status_code == 200
     assert admin_summary.json()["total"] == 3
-    assert admin_summary.json()["by_status"]["completed"] == 1
+    assert admin_summary.json()["by_status"].get("completed", 0) == 0
+    assert admin_summary.json()["by_status"]["cancelled"] == 1
+    assert admin_summary.json()["by_status"]["scheduled"] == 1
+    assert admin_summary.json()["by_status"]["rescheduled"] == 1
 
     today_str = utc_now().date().isoformat()
     admin_notifs = client.get(

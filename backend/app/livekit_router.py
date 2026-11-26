@@ -25,11 +25,12 @@ from app.cloudinary_service import (
     generate_secure_playback_url,
     validate_foreign_keys_for_recording,
 )
-from app.core.config import get_settings
 from app.core.security import isoformat_utc, utc_now
 from app.database import get_db
 from app.livekit_service import (
     generate_livekit_access_token,
+    get_livekit_url,
+    livekit_room_has_candidate_and_interviewer,
     retry_recording_transfer,
     start_livekit_recording,
     stop_livekit_recording,
@@ -69,7 +70,14 @@ def _get_authorized_interview_participant(
         is_recruiter = True
     elif user.role == "recruiter":
         recruiter = db.scalar(select(Recruiter).where(Recruiter.user_id == user.id))
-        if not recruiter or (interview.job and interview.job.recruiter_id != recruiter.id):
+        user_email = (user.email or "").strip().casefold()
+        assigned_interviewer = bool(
+            interview.scheduled_by_user_id == user.id
+            or (interview.interviewer_email and interview.interviewer_email.strip().casefold() == user_email)
+            or (recruiter and interview.recruiter_id == recruiter.id)
+        )
+        job_owner = bool(recruiter and interview.job and interview.job.recruiter_id == recruiter.id)
+        if not (assigned_interviewer or job_owner):
             raise HTTPException(
                 status_code=403,
                 detail="You are not authorized to access this interview room as recruiter.",
@@ -109,10 +117,16 @@ def get_livekit_interview_token(
 
     if interview.status == "cancelled":
         raise HTTPException(status_code=409, detail="This interview has been cancelled.")
+    if interview.status == "completed":
+        raise HTTPException(status_code=409, detail="This interview has already ended.")
+    if (
+        user.role == "candidate"
+        and interview.is_waiting_room_enabled
+        and not interview.recruiter_joined_at
+    ):
+        raise HTTPException(status_code=409, detail="Wait for the recruiter to admit you before connecting to the room.")
 
     room_name = _ensure_interview_room_name(interview, db)
-    settings = get_settings()
-
     identity = f"{user.role}_{user.id}_{secrets.token_hex(4)}"
     token = generate_livekit_access_token(
         room_name=room_name,
@@ -125,7 +139,7 @@ def get_livekit_interview_token(
 
     return {
         "token": token,
-        "livekit_url": settings.livekit_url or "http://127.0.0.1:7880",
+        "livekit_url": get_livekit_url(),
         "room_name": room_name,
         "interview_id": interview.id,
         "identity": identity,
@@ -133,7 +147,11 @@ def get_livekit_interview_token(
         "is_recruiter": is_recruiter,
         "interview_status": interview.status,
         "is_waiting_room_enabled": interview.is_waiting_room_enabled,
-        "candidate_admitted": interview.status == "in_progress" or not interview.is_waiting_room_enabled,
+        "candidate_admitted": bool(
+            interview.recruiter_joined_at
+            or interview.status in {"in_progress", "completed"}
+            or not interview.is_waiting_room_enabled
+        ),
     }
 
 
@@ -167,11 +185,18 @@ def get_livekit_session_status(
 
     return {
         "interview_id": interview.id,
+        "is_recruiter": is_recruiter,
         "status": interview.status,
         "room_name": interview.livekit_room_name,
         "is_waiting_room_enabled": interview.is_waiting_room_enabled,
-        "candidate_in_waiting_room": bool(interview.candidate_joined_at and interview.status == "scheduled"),
-        "candidate_admitted": interview.status in {"in_progress", "completed"},
+        "candidate_in_waiting_room": bool(
+            interview.candidate_joined_at and not interview.recruiter_joined_at and interview.status == "scheduled"
+        ),
+        "candidate_admitted": bool(
+            interview.recruiter_joined_at
+            or not interview.is_waiting_room_enabled
+            or interview.status in {"in_progress", "completed"}
+        ),
         "recording_active": active_recording is not None,
         "has_completed_recording": has_completed_recording,
         "started_at": isoformat_utc(interview.started_at),
@@ -195,12 +220,18 @@ def join_waiting_room(
 
     if not interview.candidate_joined_at:
         interview.candidate_joined_at = utc_now()
-        db.commit()
+    if not interview.is_waiting_room_enabled and not interview.recruiter_joined_at:
+        interview.recruiter_joined_at = utc_now()
+    db.commit()
 
     return {
         "status": "in_waiting_room",
         "interview_status": interview.status,
-        "admitted": interview.status == "in_progress",
+        "admitted": bool(
+            interview.recruiter_joined_at
+            or not interview.is_waiting_room_enabled
+            or interview.status == "in_progress"
+        ),
     }
 
 
@@ -214,24 +245,14 @@ def admit_candidate_from_waiting_room(
     interview, _ = _get_authorized_interview_participant(interview_id, user, db)
 
     now = utc_now()
-    interview.status = "in_progress"
-    if not interview.started_at:
-        interview.started_at = now
     interview.recruiter_joined_at = now
     db.commit()
     db.refresh(interview)
 
-    # Automatically start room recording on admission
-    recording = None
-    try:
-        recording = start_livekit_recording(db, interview)
-    except Exception as exc:
-        logger.warning(f"Could not auto-start recording on admission: {exc}")
-
     return {
-        "status": "in_progress",
-        "started_at": isoformat_utc(interview.started_at),
-        "recording_started": recording is not None,
+        "status": "admitted",
+        "admitted_at": isoformat_utc(interview.recruiter_joined_at),
+        "recording_started": False,
     }
 
 
@@ -243,6 +264,15 @@ def start_interview_recording_endpoint(
 ):
     """Recruiter starts LiveKit Egress recording."""
     interview, _ = _get_authorized_interview_participant(interview_id, user, db)
+    if not interview.candidate_joined_at or not interview.recruiter_joined_at:
+        raise HTTPException(status_code=409, detail="Both interview participants must join before recording starts.")
+    if not livekit_room_has_candidate_and_interviewer(interview.livekit_room_name):
+        raise HTTPException(status_code=409, detail="The candidate and interviewer must both be connected to the LiveKit room before recording starts.")
+    if interview.status != "in_progress":
+        interview.status = "in_progress"
+        interview.started_at = interview.started_at or utc_now()
+        db.commit()
+        db.refresh(interview)
     recording = start_livekit_recording(db, interview)
 
     return {
@@ -263,10 +293,6 @@ def stop_interview_recording_endpoint(
     interview, _ = _get_authorized_interview_participant(interview_id, user, db)
     recording = stop_livekit_recording(db, interview)
 
-    if recording:
-        # Transfer recording from staging to Cloudinary
-        transfer_recording_to_cloudinary(db, recording)
-
     return {
         "recording_id": recording.id if recording else None,
         "upload_status": recording.upload_status if recording else "none",
@@ -280,19 +306,18 @@ def end_interview_endpoint(
     user: User = Depends(require_roles("recruiter", "admin")),
     db: Session = Depends(get_db),
 ):
-    """Recruiter ends the interview, stops recording, and transfers media to Cloudinary."""
+    """Recruiter ends the interview and requests Egress to finalize its output."""
     interview, _ = _get_authorized_interview_participant(interview_id, user, db)
+    if interview.status != "in_progress" or not interview.started_at:
+        raise HTTPException(status_code=409, detail="The live interview has not started yet.")
 
     now = utc_now()
+    # Egress finalizes output asynchronously; the signed completion webhook uploads it.
+    recording = stop_livekit_recording(db, interview)
     interview.status = "completed"
     interview.ended_at = now
     interview.completed_at = now
     db.commit()
-
-    # Stop any active recording and transfer to Cloudinary
-    recording = stop_livekit_recording(db, interview)
-    if recording:
-        transfer_recording_to_cloudinary(db, recording)
 
     return {
         "status": "completed",
@@ -311,14 +336,13 @@ async def livekit_webhook_endpoint(
     body_bytes = await request.body()
     body_str = body_bytes.decode("utf-8", errors="replace")
 
-    # Verify signature if authorization header is provided
-    event = None
-    if authorization:
-        try:
-            event = verify_livekit_webhook_event(body_str, authorization)
-        except Exception as exc:
-            logger.warning(f"LiveKit webhook verification failed: {exc}")
-            raise HTTPException(status_code=401, detail="Invalid LiveKit webhook signature.")
+    if not authorization:
+        raise HTTPException(status_code=401, detail="LiveKit webhook authorization is required.")
+    try:
+        event = verify_livekit_webhook_event(body_str, authorization)
+    except Exception:
+        logger.warning("LiveKit webhook signature verification failed.")
+        raise HTTPException(status_code=401, detail="Invalid LiveKit webhook signature.")
 
     # Parse JSON if event wasn't parsed by protobuf
     event_data = {}
@@ -341,10 +365,10 @@ async def livekit_webhook_endpoint(
             if recording and recording.upload_status != "completed":
                 if "FAILED" in status_str.upper() or "ABORTED" in status_str.upper():
                     recording.upload_status = "failed"
-                    recording.error_message = f"Egress reported failure: {status_str}"
+                    recording.error_message = "LiveKit Egress failed before the recording was finalized."
                     db.commit()
-                else:
-                    # Successful egress, transfer to Cloudinary
+                elif "COMPLETE" in status_str.upper():
+                    # Upload only after Egress reports that its output is finalized.
                     transfer_recording_to_cloudinary(db, recording)
 
     elif event_type == "room_finished":
@@ -354,9 +378,10 @@ async def livekit_webhook_endpoint(
             interview = db.scalar(
                 select(Interview).where(Interview.livekit_room_name == room_name)
             )
-            if interview and interview.status == "in_progress":
+            if interview and interview.status == "in_progress" and interview.started_at:
                 interview.status = "completed"
                 interview.ended_at = utc_now()
+                interview.completed_at = interview.ended_at
                 db.commit()
 
     return {"status": "success"}
@@ -394,6 +419,40 @@ def list_interview_recordings(
         }
         for r in recordings
     ]
+
+
+@livekit_router.get("/api/recruiter/interviews/{interview_id}/recordings/playback")
+def get_latest_interview_recording_playback(
+    interview_id: int,
+    user: User = Depends(require_roles("recruiter", "admin")),
+    db: Session = Depends(get_db),
+):
+    """Returns playback for the latest genuine completed recording on this interview."""
+    interview, _ = _get_authorized_interview_participant(interview_id, user, db)
+    recording = db.scalar(
+        select(InterviewRecording)
+        .where(
+            InterviewRecording.interview_id == interview.id,
+            InterviewRecording.upload_status == "completed",
+            InterviewRecording.cloudinary_public_id.is_not(None),
+        )
+        .order_by(InterviewRecording.uploaded_at.desc(), InterviewRecording.id.desc())
+    )
+    if not recording:
+        raise HTTPException(status_code=404, detail="No completed recording is available for this interview.")
+
+    return {
+        "recording_id": recording.id,
+        "playback_url": generate_secure_playback_url(
+            public_id=recording.cloudinary_public_id,
+            video_format=recording.format or "mp4",
+            expires_in_seconds=900,
+            is_authenticated_asset=True,
+        ),
+        "duration": recording.duration,
+        "format": recording.format,
+        "file_size": recording.file_size,
+    }
 
 
 @livekit_router.get("/api/recruiter/interviews/{interview_id}/recordings/{recording_id}/playback")

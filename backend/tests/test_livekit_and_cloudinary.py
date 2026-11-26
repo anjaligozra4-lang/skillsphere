@@ -34,6 +34,7 @@ from app.cloudinary_service import (
     validate_foreign_keys_for_recording,
 )
 from app.core.security import utc_now
+from app.core.config import get_settings
 from app.livekit_service import (
     generate_livekit_access_token,
     retry_recording_transfer,
@@ -48,6 +49,7 @@ from app.models import (
     AssessmentQuestion,
     AssessmentRecording,
     Candidate,
+    Company,
     Interview,
     InterviewRecording,
     Job,
@@ -61,7 +63,6 @@ def _setup_interview_context(client: TestClient, db: Session):
     now = utc_now()
 
     # Company
-    from app.models import Company
     company = Company(name=f"TechCorp_{secrets.token_hex(4)}", location="New York")
     db.add(company)
     db.flush()
@@ -161,6 +162,62 @@ def _setup_interview_context(client: TestClient, db: Session):
     }
 
 
+def test_schedule_live_interview_regression_and_duplicate_protection(client, database, monkeypatch):
+    """Live scheduling works without media credentials and rejects duplicate rounds."""
+    from jose import jwt
+    from app.models import CandidateNotification
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "livekit_api_key", "")
+    monkeypatch.setattr(settings, "livekit_api_secret", "")
+    monkeypatch.setattr(settings, "cloudinary_cloud_name", "")
+    monkeypatch.setattr(settings, "cloudinary_api_key", "")
+    monkeypatch.setattr(settings, "cloudinary_api_secret", "")
+
+    with database() as db:
+        ctx = _setup_interview_context(client, db)
+        app_id = ctx["application"].id
+        recruiter_id = ctx["rec_user"].id
+        auth = {"Authorization": "Bearer " + jwt.encode(
+            {"sub": str(recruiter_id), "role": "recruiter", "type": "access"},
+            settings.jwt_secret_key,
+            algorithm=settings.jwt_algorithm,
+        )}
+
+    payload = {
+        "scheduled_at": (utc_now() + timedelta(days=2)).isoformat(),
+        "round_number": 2,
+        "round_name": "Technical interview",
+        "duration_minutes": 45,
+        "send_email": False,
+    }
+    origin = {"Origin": "http://localhost:5174"}
+    response = client.post(
+        f"/api/recruiter/applications/{app_id}/live-interview",
+        json=payload,
+        headers={**auth, **origin},
+    )
+    assert response.status_code == 201, response.text
+    assert response.headers.get("access-control-allow-origin") == "http://localhost:5174"
+    assert response.json()["livekit_room_name"].startswith("skillsphere-interview-")
+    assert response.json()["interview"]["meeting_link"].endswith("/live-interview/2")
+
+    duplicate = client.post(
+        f"/api/recruiter/applications/{app_id}/live-interview",
+        json=payload,
+        headers={**auth, **origin},
+    )
+    assert duplicate.status_code == 409
+
+    with database() as db:
+        scheduled = db.scalars(select(Interview).where(Interview.application_id == app_id)).all()
+        notifications = db.scalars(
+            select(CandidateNotification).where(CandidateNotification.application_id == app_id)
+        ).all()
+        assert len(scheduled) == 2  # original fixture plus one successful schedule
+        assert len(notifications) == 1
+
+
 def test_foreign_key_validation_rejects_undefined_and_null(database):
     """CRITICAL DB TEST: Validates that passing 'undefined', 'null', or non-existent IDs is strictly rejected."""
     with database() as db:
@@ -185,6 +242,9 @@ def test_livekit_token_generation_and_access_control(client: TestClient, databas
     with database() as db:
         ctx = _setup_interview_context(client, db)
         interview_id = ctx["interview"].id
+        # The token test exercises a post-admission candidate, not waiting-room bypass.
+        ctx["interview"].recruiter_joined_at = utc_now()
+        db.commit()
 
         # Candidate token
         from app.core.config import get_settings
@@ -238,6 +298,77 @@ def test_livekit_token_generation_and_access_control(client: TestClient, databas
     assert res_unauth.status_code == 403
 
 
+def test_assigned_interviewer_candidate_and_unrelated_user_room_authorization(
+    client: TestClient, database, monkeypatch
+):
+    """Assigned interview staff and the actual candidate can enter; unrelated users cannot."""
+    from jose import jwt
+    from app.core.config import get_settings
+    from app.models import Company
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "livekit_api_key", "test_livekit_key")
+    monkeypatch.setattr(settings, "livekit_api_secret", "test_livekit_secret_for_unit_tests_only")
+
+    with database() as db:
+        ctx = _setup_interview_context(client, db)
+        assigned = ctx["rec_user"]
+        candidate = ctx["cand_user"]
+        unrelated = ctx["unauth_user"]
+        interview = ctx["interview"]
+
+        # Make the job owner and scheduler different from the recruiter assigned
+        # directly to this interview, so the interview.recruiter_id check is exercised.
+        owner_user = User(
+            email=f"owner_{secrets.token_hex(4)}@example.com",
+            password_hash="mock_hash",
+            role="recruiter",
+            full_name="Job Owner",
+            is_active=True,
+        )
+        db.add(owner_user)
+        db.flush()
+        owner_recruiter = Recruiter(user_id=owner_user.id, company_id=ctx["recruiter"].company_id)
+        db.add(owner_recruiter)
+        db.flush()
+        ctx["job"].recruiter_id = owner_recruiter.id
+        interview.scheduled_by_user_id = owner_user.id
+        interview.interviewer_email = owner_user.email
+        db.commit()
+
+        def auth(user):
+            encoded = jwt.encode(
+                {"sub": str(user.id), "role": user.role, "type": "access"},
+                settings.jwt_secret_key,
+                algorithm=settings.jwt_algorithm,
+            )
+            return {"Authorization": f"Bearer {encoded}"}
+
+        interview_id = interview.id
+        assigned_auth = auth(assigned)
+        candidate_auth = auth(candidate)
+        unrelated_auth = auth(unrelated)
+
+    base = f"/api/interviews/{interview_id}"
+
+    interviewer_status = client.get(f"{base}/session-status", headers=assigned_auth)
+    assert interviewer_status.status_code == 200, interviewer_status.text
+    assert interviewer_status.json()["is_recruiter"] is True
+    interviewer_token = client.post(f"{base}/livekit-token", headers=assigned_auth)
+    assert interviewer_token.status_code == 200, interviewer_token.text
+    assert interviewer_token.json()["is_recruiter"] is True
+
+    candidate_status = client.get(f"{base}/session-status", headers=candidate_auth)
+    assert candidate_status.status_code == 200, candidate_status.text
+    assert candidate_status.json()["is_recruiter"] is False
+    candidate_join = client.post(f"{base}/waiting-room/join", headers=candidate_auth)
+    assert candidate_join.status_code == 200, candidate_join.text
+
+    assert client.get(f"{base}/session-status", headers=unrelated_auth).status_code == 403
+    assert client.post(f"{base}/livekit-token", headers=unrelated_auth).status_code == 403
+    assert client.post(f"{base}/waiting-room/join", headers=unrelated_auth).status_code == 403
+
+
 def test_livekit_token_generation_requires_configured_credentials(monkeypatch):
     from app.core.config import get_settings
 
@@ -250,6 +381,43 @@ def test_livekit_token_generation_requires_configured_credentials(monkeypatch):
 
     assert error.value.status_code == 503
     assert "LIVEKIT_API_KEY" in error.value.detail
+
+
+def test_cloudinary_settings_load_existing_environment_names(monkeypatch):
+    """Settings accepts the exact Cloudinary environment variable names used by deployment."""
+    from app.core.config import Settings
+
+    monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "test-cloud")
+    monkeypatch.setenv("CLOUDINARY_API_KEY", "test-key")
+    monkeypatch.setenv("CLOUDINARY_API_SECRET", "test-secret")
+    settings = Settings(_env_file=None)
+    assert settings.cloudinary_cloud_name == "test-cloud"
+    assert settings.cloudinary_api_key == "test-key"
+    assert settings.cloudinary_api_secret == "test-secret"
+
+
+def test_cloudinary_missing_credentials_and_upload_failure_are_sanitized(monkeypatch, caplog):
+    from app.cloudinary_service import upload_video_to_cloudinary
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "cloudinary_cloud_name", "")
+    monkeypatch.setattr(settings, "cloudinary_api_key", "")
+    monkeypatch.setattr(settings, "cloudinary_api_secret", "")
+    with pytest.raises(HTTPException) as missing:
+        upload_video_to_cloudinary(b"video", "skillsphere/live-interviews")
+    assert missing.value.status_code == 503
+    assert "CLOUDINARY_API_SECRET" in missing.value.detail
+
+    monkeypatch.setattr(settings, "cloudinary_cloud_name", "test-cloud")
+    monkeypatch.setattr(settings, "cloudinary_api_key", "test-key")
+    monkeypatch.setattr(settings, "cloudinary_api_secret", "private-test-secret")
+    monkeypatch.setattr("app.cloudinary_service.cloudinary.uploader.upload", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("private-test-secret")))
+    caplog.clear()
+    with pytest.raises(HTTPException) as failed:
+        upload_video_to_cloudinary(b"video", "skillsphere/live-interviews")
+    assert failed.value.status_code == 502
+    assert "private-test-secret" not in failed.value.detail
+    assert "private-test-secret" not in caplog.text
 
 
 def test_livekit_egress_failure_does_not_create_a_fake_recording(client, database, monkeypatch):
@@ -275,8 +443,10 @@ def test_livekit_egress_failure_does_not_create_a_fake_recording(client, databas
         assert not Path(recording.local_temp_path).exists()
 
 
-def test_livekit_waiting_room_and_admission_flow(client: TestClient, database):
-    """Tests waiting room workflow: candidate enters, recruiter admits, status updates to in_progress."""
+def test_livekit_waiting_room_admission_starts_only_after_both_participants_join(
+    client: TestClient, database, monkeypatch, tmp_path
+):
+    """Admission allows room entry; recording and in-progress status wait for connection."""
     with database() as db:
         ctx = _setup_interview_context(client, db)
         interview_id = ctx["interview"].id
@@ -286,6 +456,15 @@ def test_livekit_waiting_room_and_admission_flow(client: TestClient, database):
         from app.core.config import get_settings
         from jose import jwt
         settings = get_settings()
+        monkeypatch.setattr(settings, "livekit_api_key", "test-livekit-key")
+        monkeypatch.setattr(settings, "livekit_api_secret", "test-livekit-secret")
+        monkeypatch.setattr(settings, "livekit_egress_staging_dir", str(tmp_path))
+        async def start_test_egress(_room_name, _output_filepath):
+            return "egress-admission-test"
+        monkeypatch.setattr("app.livekit_service.start_egress_recording_async", start_test_egress)
+        async def stop_test_egress(_egress_id):
+            return None
+        monkeypatch.setattr("app.livekit_service.stop_egress_recording_async", stop_test_egress)
         cand_auth = {"Authorization": f"Bearer {jwt.encode({'sub': str(cand_id), 'role': 'candidate', 'type': 'access'}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)}"}
         rec_auth = {"Authorization": f"Bearer {jwt.encode({'sub': str(rec_id), 'role': 'recruiter', 'type': 'access'}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)}"}
 
@@ -297,18 +476,115 @@ def test_livekit_waiting_room_and_admission_flow(client: TestClient, database):
     # 2. Session status shows candidate in waiting room
     res_status = client.get(f"/api/interviews/{interview_id}/session-status", headers=cand_auth)
     assert res_status.status_code == 200
+    assert res_status.json()["is_recruiter"] is False
     assert res_status.json()["candidate_in_waiting_room"] is True
     assert res_status.json()["status"] == "scheduled"
+
+    res_recruiter_status = client.get(
+        f"/api/interviews/{interview_id}/session-status", headers=rec_auth
+    )
+    assert res_recruiter_status.status_code == 200
+    assert res_recruiter_status.json()["is_recruiter"] is True
 
     # 3. Recruiter admits candidate
     res_admit = client.post(f"/api/interviews/{interview_id}/waiting-room/admit", headers=rec_auth)
     assert res_admit.status_code == 200
-    assert res_admit.json()["status"] == "in_progress"
+    assert res_admit.json()["status"] == "admitted"
+    assert res_admit.json()["recording_started"] is False
 
-    # 4. Status reflects in_progress
+    # Candidate is admitted, but session and recording remain unstarted until room connection.
     res_status2 = client.get(f"/api/interviews/{interview_id}/session-status", headers=cand_auth)
     assert res_status2.json()["candidate_admitted"] is True
-    assert res_status2.json()["status"] == "in_progress"
+    assert res_status2.json()["status"] == "scheduled"
+    with database() as db:
+        assert db.scalar(select(InterviewRecording).where(InterviewRecording.interview_id == interview_id)) is None
+
+    # The API also verifies actual participant identities with LiveKit before starting Egress.
+    monkeypatch.setattr("app.livekit_router.livekit_room_has_candidate_and_interviewer", lambda _room: False)
+    rejected_start = client.post(f"/api/interviews/{interview_id}/recording/start", headers=rec_auth)
+    assert rejected_start.status_code == 409
+    with database() as db:
+        assert db.scalar(select(InterviewRecording).where(InterviewRecording.interview_id == interview_id)) is None
+
+    # Explicit recording start is invoked by the recruiter client only after LiveKit connects both sides.
+    monkeypatch.setattr("app.livekit_router.livekit_room_has_candidate_and_interviewer", lambda _room: True)
+    started = client.post(f"/api/interviews/{interview_id}/recording/start", headers=rec_auth)
+    assert started.status_code == 200, started.text
+    assert started.json()["upload_status"] == "pending"
+    res_status3 = client.get(f"/api/interviews/{interview_id}/session-status", headers=cand_auth)
+    assert res_status3.json()["status"] == "in_progress"
+    assert res_status3.json()["recording_active"] is True
+
+    ended_early = client.post(f"/api/interviews/{interview_id}/end", headers=rec_auth)
+    assert ended_early.status_code == 200
+    assert ended_early.json()["status"] == "completed"
+
+
+def test_live_interview_cannot_be_completed_before_real_session_start(client, database):
+    from jose import jwt
+    settings = get_settings()
+    with database() as db:
+        context = _setup_interview_context(client, db)
+        interview_id = context["interview"].id
+        rec_auth = {"Authorization": f"Bearer {jwt.encode({'sub': str(context['rec_user'].id), 'role': 'recruiter', 'type': 'access'}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)}"}
+
+    response = client.post(f"/api/interviews/{interview_id}/end", headers=rec_auth)
+    assert response.status_code == 409
+    feedback_response = client.put(
+        f"/api/recruiter/interviews/{interview_id}/feedback",
+        json={"status": "completed"},
+        headers=rec_auth,
+    )
+    assert feedback_response.status_code == 409
+    with database() as db:
+        interview = db.get(Interview, interview_id)
+        assert interview.status == "scheduled"
+        assert interview.completed_at is None
+
+
+def test_disabled_waiting_room_admits_linked_candidate_without_recruiter_click(client, database):
+    from jose import jwt
+    settings = get_settings()
+    with database() as db:
+        context = _setup_interview_context(client, db)
+        interview = context["interview"]
+        interview.is_waiting_room_enabled = False
+        interview_id = interview.id
+        db.commit()
+        candidate_auth = {"Authorization": f"Bearer {jwt.encode({'sub': str(context['cand_user'].id), 'role': 'candidate', 'type': 'access'}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)}"}
+
+    status_response = client.get(f"/api/interviews/{interview_id}/session-status", headers=candidate_auth)
+    assert status_response.status_code == 200
+    assert status_response.json()["candidate_admitted"] is True
+    join_response = client.post(f"/api/interviews/{interview_id}/waiting-room/join", headers=candidate_auth)
+    assert join_response.status_code == 200
+    assert join_response.json()["admitted"] is True
+
+
+def test_recruiter_playback_requires_completed_cloudinary_recording(client, database, monkeypatch):
+    from jose import jwt
+    settings = get_settings()
+    with database() as db:
+        context = _setup_interview_context(client, db)
+        interview = context["interview"]
+        interview_id = interview.id
+        rec_auth = {"Authorization": f"Bearer {jwt.encode({'sub': str(context['rec_user'].id), 'role': 'recruiter', 'type': 'access'}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)}"}
+        response = client.get(f"/api/recruiter/interviews/{interview_id}/recordings/playback", headers=rec_auth)
+        assert response.status_code == 404
+        db.add(InterviewRecording(
+            interview_id=interview.id,
+            candidate_id=interview.candidate_id,
+            cloudinary_public_id="genuine/completed_asset",
+            upload_status="completed",
+            format="mp4",
+            uploaded_at=utc_now(),
+        ))
+        db.commit()
+
+    monkeypatch.setattr("app.livekit_router.generate_secure_playback_url", lambda **kwargs: "https://playback.test/signed")
+    response = client.get(f"/api/recruiter/interviews/{interview_id}/recordings/playback", headers=rec_auth)
+    assert response.status_code == 200
+    assert response.json()["playback_url"] == "https://playback.test/signed"
 
 
 def test_livekit_recording_transfer_pipeline_and_recovery(client: TestClient, database, monkeypatch, tmp_path):

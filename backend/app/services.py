@@ -117,6 +117,9 @@ PLACEHOLDER_EMAILS = {
 }
 
 SECTION_HEADERS = {
+    "summary": re.compile(r"^\s*(summary|professional summary|profile|objective)\s*:?\s*$", re.I),
+    "languages": re.compile(r"^\s*languages?\s*:?\s*$", re.I),
+    "links": re.compile(r"^\s*(links?|social(?:\s*links?)?|portfolio|contact(?:\s*information)?|profiles?)\s*:?\s*$", re.I),
     "education": re.compile(
         r"^\s*(education|academic background|qualifications?)\s*:?\s*$",
         re.I,
@@ -286,7 +289,12 @@ def _extract_section(lines: list[str], pattern: re.Pattern) -> str | None:
         if pattern.fullmatch(line.strip()):
             section = []
             for following in lines[index + 1:]:
-                if any(header.fullmatch(following.strip()) for header in SECTION_HEADERS.values()):
+                trimmed = following.strip()
+                if any(header.fullmatch(trimmed) for header in SECTION_HEADERS.values()):
+                    break
+                if re.match(r"^(?:linkedin|portfolio|github|website|social|links?|url)\s*[:\-]", trimmed, re.I):
+                    break
+                if re.match(r"^https?://", trimmed, re.I):
                     break
                 section.append(following)
             value = sanitize_profile_text("\n".join(section).strip())
@@ -361,15 +369,32 @@ def extract_resume_fields(text: str) -> dict:
         None,
     )
     raw_email = email_match.group(0) if email_match else None
+    location_match = re.search(r"^\s*(?:location|based in)\s*[:\-]\s*(.{2,150})$", text, re.I | re.M)
+    linkedin_match = re.search(r"https?://(?:www\.)?linkedin\.com/[^\s,;]+", text, re.I)
+    url_matches = re.findall(r"https?://(?:www\.)?[^\s,;]+", text, re.I)
+    portfolio = next((url for url in url_matches if "linkedin.com" not in url.lower()), None)
+    languages = _extract_section(lines, SECTION_HEADERS["languages"])
+    summary = _extract_section(lines, SECTION_HEADERS["summary"])
     return {
         "full_name": sanitize_profile_text(name),
         "email": sanitize_contact_email(raw_email),
         "phone": phone_match.group(0) if phone_match else None,
+        "location": sanitize_profile_text(location_match.group(1)) if location_match else None,
+        "summary": summary,
         "education": _extract_education(lines),
         "experience": _extract_section(lines, SECTION_HEADERS["experience"]),
         "projects": _extract_section(lines, SECTION_HEADERS["projects"]),
         "certifications": _extract_section(lines, SECTION_HEADERS["certifications"]),
         "skills": extract_skills(text),
+        "languages": [
+            part.strip()
+            for part in re.split(r"[,;|\n]", languages or "")
+            if part.strip()
+            and not re.search(r"https?://", part)
+            and not re.match(r"^(?:linkedin|portfolio|github|website|email|phone)\s*:", part, re.I)
+        ],
+        "linkedin_url": linkedin_match.group(0).rstrip(".,)") if linkedin_match else None,
+        "portfolio_url": portfolio.rstrip(".,)") if portfolio else None,
     }
 
 

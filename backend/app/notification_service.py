@@ -11,11 +11,12 @@ from app.email_service import (
     EmailDeliveryError,
     _send_email_via_smtp,
     build_application_status_email,
+    build_assessment_notification_email,
     build_interview_notification_email,
     sanitize_email_error,
     validate_recipient_email,
 )
-from app.models import Application, EmailNotification, Interview
+from app.models import Application, AssessmentAssignment, CandidateNotification, EmailNotification, Interview
 
 
 logger = logging.getLogger(__name__)
@@ -35,7 +36,15 @@ INTERVIEW_NOTIFICATION_TYPES = {
     "interview_reminder_24h",
     "interview_reminder_1h",
 }
-VALID_NOTIFICATION_TYPES = APPLICATION_NOTIFICATION_TYPES | INTERVIEW_NOTIFICATION_TYPES
+ASSESSMENT_NOTIFICATION_TYPES = {
+    "assessment_scheduled",
+    "assessment_rescheduled",
+}
+VALID_NOTIFICATION_TYPES = (
+    APPLICATION_NOTIFICATION_TYPES
+    | INTERVIEW_NOTIFICATION_TYPES
+    | ASSESSMENT_NOTIFICATION_TYPES
+)
 
 
 class NotificationError(RuntimeError):
@@ -52,13 +61,18 @@ class NotificationAlreadySentError(NotificationError):
 
 def _scrub_error(exc: Exception | str) -> str:
     settings = get_settings()
-    return sanitize_email_error(
-        exc,
+    secrets_to_scrub = [
         settings.smtp_password,
         settings.smtp_username,
         settings.jwt_secret_key,
         getattr(settings, "gemini_api_key", "") or "",
         getattr(settings, "ai_api_key", "") or "",
+    ]
+    if settings.app_env.strip().lower() == "qa":
+        secrets_to_scrub.extend((settings.qa_smtp_password, settings.qa_smtp_username))
+    return sanitize_email_error(
+        exc,
+        *secrets_to_scrub,
     )
 
 
@@ -113,13 +127,21 @@ def _attempt_smtp_delivery(
         notification.error_message = None
     except (EmailConfigurationError, EmailDeliveryError, ValueError, Exception) as exc:
         notification.status = "failed"
-        notification.error_message = _scrub_error(exc)
-        logger.warning(
-            "Email notification %s (type=%s) failed: %s",
-            notification.id,
-            notification.notification_type,
-            notification.error_message,
-        )
+        if get_settings().app_env.strip().lower() == "qa":
+            notification.error_message = "QA email blocked or local sink unavailable; no email was sent."
+            logger.warning(
+                "QA email blocked or failed for notification %s (type=%s); message data omitted.",
+                notification.id,
+                notification.notification_type,
+            )
+        else:
+            notification.error_message = _scrub_error(exc)
+            logger.warning(
+                "Email notification %s (type=%s) failed: %s",
+                notification.id,
+                notification.notification_type,
+                notification.error_message,
+            )
 
     db.flush()
     if commit:
@@ -239,6 +261,7 @@ def send_interview_notification(
     interview: Interview,
     notification_type: str,
     *,
+    previous_scheduled_at: datetime | None = None,
     triggered_by_user_id: int | None = None,
     deduplicate_sent: bool = True,
     commit: bool = True,
@@ -251,6 +274,12 @@ def send_interview_notification(
         interview.candidate,
         interview.job,
     )
+    recruiter_name = None
+    recruiter_email = None
+    if interview.job and interview.job.recruiter and interview.job.recruiter.user:
+        recruiter_name = interview.job.recruiter.user.full_name
+        recruiter_email = interview.job.recruiter.user.email
+
     subject, text_body, html_body = build_interview_notification_email(
         notification_type,
         candidate_name,
@@ -265,8 +294,12 @@ def send_interview_notification(
         meeting_link=interview.meeting_link,
         location=interview.location,
         interviewer_name=interview.interviewer_name,
+        interviewer_email=interview.interviewer_email,
+        recruiter_name=recruiter_name,
+        recruiter_email=recruiter_email,
         notes_for_candidate=interview.notes_for_candidate,
         cancellation_reason=interview.cancellation_reason,
+        previous_scheduled_at=previous_scheduled_at,
     )
     return _dispatch_notification(
         db,
@@ -284,6 +317,102 @@ def send_interview_notification(
         deduplicate_sent=deduplicate_sent,
         commit=commit,
     )
+
+
+def send_assessment_notification(
+    db: Session,
+    assignment: AssessmentAssignment,
+    notification_type: str = "assessment_scheduled",
+    *,
+    raw_token: str,
+    previous_expires_at: datetime | None = None,
+    triggered_by_user_id: int | None = None,
+    deduplicate_sent: bool = True,
+    commit: bool = True,
+) -> tuple[EmailNotification, dict]:
+    """Build, log, and non-blockingly dispatch an assessment scheduled or rescheduled candidate email."""
+    if notification_type not in ASSESSMENT_NOTIFICATION_TYPES:
+        raise ValueError(f"Unsupported assessment notification type: {notification_type}")
+
+    assessment = assignment.assessment
+    candidate = assignment.candidate
+    job = assignment.job
+
+    company_name = job.company.name if job and job.company else "SkillSphere Partner"
+    job_title = job.title if job else "Role"
+    candidate_name = candidate.user.full_name if candidate and candidate.user else "Candidate"
+    recipient_email = (
+        assignment.recipient_email
+        or (candidate.user.email if candidate and candidate.user else None)
+        or (candidate.contact_email if candidate else None)
+        or ""
+    ).strip()
+
+    recruiter_name = None
+    recruiter_email = None
+    if job and job.recruiter and job.recruiter.user:
+        recruiter_name = job.recruiter.user.full_name
+        recruiter_email = job.recruiter.user.email
+
+    subject, text_body, html_body = build_assessment_notification_email(
+        notification_type,
+        candidate_name=candidate_name,
+        job_title=job_title,
+        company_name=company_name,
+        assessment_title=assessment.title if assessment else "Skill Assessment",
+        round_name="Round 1 — Technical Assessment",
+        duration_minutes=assessment.duration_minutes if assessment else 30,
+        total_marks=assessment.total_marks if assessment else None,
+        passing_marks=assessment.passing_marks if assessment else None,
+        total_questions=assessment.total_questions if assessment else None,
+        instructions=assessment.instructions if assessment else None,
+        scheduled_at=assignment.assigned_at,
+        expires_at=assignment.expires_at,
+        previous_expires_at=previous_expires_at,
+        recruiter_name=recruiter_name,
+        recruiter_email=recruiter_email,
+        raw_token=raw_token,
+    )
+
+    notification = _dispatch_notification(
+        db,
+        application_id=assignment.application_id,
+        interview_id=None,
+        candidate_id=assignment.candidate_id,
+        job_id=assignment.job_id,
+        triggered_by_user_id=triggered_by_user_id,
+        notification_type=notification_type,
+        recipient_email=recipient_email,
+        recipient_name=candidate_name,
+        subject=subject,
+        body_text=text_body,
+        body_html=html_body,
+        deduplicate_sent=deduplicate_sent,
+        commit=commit,
+    )
+
+    if notification.status == "sent":
+        assignment.invitation_status = "sent"
+        assignment.sent_at = notification.sent_at or utc_now()
+        assignment.invitation_error = None
+        result_payload = {
+            "invitation_status": "sent",
+            "message": f"Invitation email sent to {recipient_email}.",
+        }
+    else:
+        assignment.invitation_status = "failed"
+        assignment.invitation_error = notification.error_message or "Failed to send invitation email."
+        result_payload = {
+            "invitation_status": "failed",
+            "error": notification.error_message or "Failed to send invitation email.",
+            "message": notification.error_message or "Failed to send invitation email.",
+        }
+
+    db.flush()
+    if commit:
+        db.commit()
+
+    return notification, result_payload
 
 
 def retry_email_notification(
@@ -326,7 +455,29 @@ def retry_email_notification(
     if triggered_by_user_id is not None:
         notification.triggered_by_user_id = triggered_by_user_id
     db.flush()
-    return _attempt_smtp_delivery(db, notification, commit=commit)
+    delivery_res = _attempt_smtp_delivery(db, notification, commit=commit)
+
+    # If retrying an assessment notification, sync the parent assignment invitation status
+    if notification.notification_type in ASSESSMENT_NOTIFICATION_TYPES and notification.application_id:
+        assignment = db.scalar(
+            select(AssessmentAssignment)
+            .where(AssessmentAssignment.application_id == notification.application_id)
+            .order_by(AssessmentAssignment.id.desc())
+            .limit(1)
+        )
+        if assignment is not None:
+            if notification.status == "sent":
+                assignment.invitation_status = "sent"
+                assignment.sent_at = notification.sent_at
+                assignment.invitation_error = None
+            else:
+                assignment.invitation_status = "failed"
+                assignment.invitation_error = notification.error_message
+            db.flush()
+            if commit:
+                db.commit()
+
+    return delivery_res
 
 
 def process_due_interview_reminders(
@@ -461,3 +612,44 @@ def serialize_email_notification(notification: EmailNotification) -> dict:
         "created_at": isoformat_utc(notification.created_at),
         "updated_at": isoformat_utc(notification.updated_at),
     }
+
+
+def record_candidate_notification(
+    db: Session,
+    candidate_id: int,
+    title: str,
+    message: str,
+    notification_type: str = "general",
+    application_id: int | None = None,
+    link: str | None = None,
+    commit: bool = True,
+) -> CandidateNotification:
+    notif = CandidateNotification(
+        candidate_id=candidate_id,
+        application_id=application_id,
+        title=title,
+        message=message,
+        notification_type=notification_type,
+        link=link,
+        is_read=False,
+    )
+    db.add(notif)
+    if commit:
+        db.commit()
+        db.refresh(notif)
+    return notif
+
+
+def serialize_candidate_notification(notification: CandidateNotification) -> dict:
+    return {
+        "id": notification.id,
+        "candidate_id": notification.candidate_id,
+        "application_id": notification.application_id,
+        "title": notification.title,
+        "message": notification.message,
+        "notification_type": notification.notification_type,
+        "link": notification.link,
+        "is_read": notification.is_read,
+        "created_at": isoformat_utc(notification.created_at),
+    }
+

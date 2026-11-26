@@ -253,6 +253,19 @@ export default function InterviewModal({
                   value={roundName}
                   onChange={(e) => setRoundName(e.target.value)}
                 />
+                <div className="round-preset-pills" style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "6px" }}>
+                  {["HR Round", "Technical Round", "Coding/Practical Round", "Managerial Round", "Final HR Round"].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className="button button-secondary button-small"
+                      style={{ fontSize: "11px", padding: "2px 8px", borderRadius: "12px" }}
+                      onClick={() => setRoundName(preset)}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
               </label>
               <label className="resume-selector">
                 Interview Mode
@@ -315,7 +328,7 @@ export default function InterviewModal({
                 />
               </label>
               {interviewMode === "online" && (
-                <div style={{ background: "rgba(59, 130, 246, 0.08)", border: "1px solid rgba(59, 130, 246, 0.25)", borderRadius: "8px", padding: "12px", gridColumn: "1 / -1" }}>
+                <div style={{ background: "var(--surface-alt, #fff0ec)", border: "1px solid color-mix(in srgb, var(--primary) 20%, var(--border))", borderRadius: "10px", padding: "12px", gridColumn: "1 / -1" }}>
                   <label style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: "600", cursor: "pointer", color: "var(--text-color, #1e293b)" }}>
                     <input
                       type="checkbox"
@@ -347,7 +360,7 @@ export default function InterviewModal({
                         />
                         <span>Enable Candidate Waiting Room</span>
                       </label>
-                      <p className="small-meta" style={{ gridColumn: "1 / -1", margin: 0, color: "#2563eb", fontWeight: "500" }}>
+                      <p className="small-meta" style={{ gridColumn: "1 / -1", margin: 0, color: "var(--primary-dark)", fontWeight: "500" }}>
                         ✓ Room, tokens, and candidate invitation link will be auto-generated. Video will be recorded and stored in Cloudinary.
                       </p>
                     </div>
@@ -451,6 +464,8 @@ export default function InterviewModal({
                 Interview Status
                 <select aria-label="Outcome Status" value={outcomeStatus} onChange={(e) => setOutcomeStatus(e.target.value)}>
                   <option value="completed">Completed</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="feedback_pending">Feedback Pending</option>
                   <option value="no_show">No Show</option>
                 </select>
               </label>

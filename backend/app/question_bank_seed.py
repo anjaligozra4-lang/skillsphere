@@ -22,6 +22,7 @@ SKILL_CATEGORY_MAP = {
     "TypeScript": "Frontend",
     "HTML": "Frontend",
     "CSS": "Frontend",
+    "Responsive Design": "Frontend",
     "SQL": "Database",
     "MySQL": "Database",
     "PostgreSQL": "Database",
@@ -69,29 +70,31 @@ def ensure_platform_defaults(db: Session, seed_questions: bool = True) -> None:
         db.add(PlatformSetting(setting_key="reveal_assessment_answers", setting_value="false"))
 
     if seed_questions:
+        existing_texts = set(db.scalars(select(QuestionBank.question_text)).all())
+        for item in QUESTION_BANK:
+            q_text = item["question"].strip()
+            if q_text not in existing_texts:
+                skill = item["skill_tag"]
+                category = SKILL_CATEGORY_MAP.get(skill, "General")
+                difficulty = DIFFICULTY_MAP.get(item["difficulty"], "Medium")
+                db.add(
+                    QuestionBank(
+                        question_type="mcq",
+                        skill=skill,
+                        category=category,
+                        difficulty=difficulty,
+                        question_text=q_text,
+                        options_json=json.dumps(item["options"]),
+                        correct_option_index=int(item["correct_index"]),
+                        marks=1,
+                        explanation=item.get("explanation"),
+                        is_active=True,
+                    )
+                )
+                existing_texts.add(q_text)
         seeded_flag = db.scalar(
             select(PlatformSetting).where(PlatformSetting.setting_key == "question_bank_seeded")
         )
         if seeded_flag is None:
-            existing_count = db.scalar(select(QuestionBank.id).limit(1))
-            if existing_count is None:
-                for item in QUESTION_BANK:
-                    skill = item["skill_tag"]
-                    category = SKILL_CATEGORY_MAP.get(skill, "General")
-                    difficulty = DIFFICULTY_MAP.get(item["difficulty"], "Medium")
-                    db.add(
-                        QuestionBank(
-                            question_type="mcq",
-                            skill=skill,
-                            category=category,
-                            difficulty=difficulty,
-                            question_text=item["question"].strip(),
-                            options_json=json.dumps(item["options"]),
-                            correct_option_index=int(item["correct_index"]),
-                            marks=1,
-                            explanation=item.get("explanation"),
-                            is_active=True,
-                        )
-                    )
             db.add(PlatformSetting(setting_key="question_bank_seeded", setting_value="1"))
     db.commit()
