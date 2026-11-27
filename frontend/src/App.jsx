@@ -33,6 +33,7 @@ import RecruitmentAnalytics from "./components/RecruitmentAnalytics";
 import DemoDataManagement from "./components/DemoDataManagement";
 import QAScreenRecorder from "./components/QAScreenRecorder";
 import DataClassificationAnalyzer from "./components/DataClassificationAnalyzer";
+import CreateRecruiterModal from "./components/CreateRecruiterModal";
 import LandingPage from "./components/LandingPage";
 import {
   APPLICATION_STATUS_OPTIONS,
@@ -1286,6 +1287,7 @@ function Dashboard({ role }) {
   }, []);
   const [adminJobs, setAdminJobs] = useState([]);
   const [adminUsers, setAdminUsers] = useState([]);
+  const [createRecruiterModalOpen, setCreateRecruiterModalOpen] = useState(false);
   const [adminCompanies, setAdminCompanies] = useState([]);
   const [adminTrends, setAdminTrends] = useState({ registrations: [], applications: [] });
   const [assessmentRecordings, setAssessmentRecordings] = useState([]);
@@ -2106,6 +2108,11 @@ function Dashboard({ role }) {
     } catch (requestError) {
       setErrorMessage(await parseApiError(requestError, "Unable to update job status."));
     }
+  };
+
+  const handleRecruiterCreated = (newUser) => {
+    setAdminUsers((current) => [newUser, ...current.filter((u) => u.id !== newUser.id)]);
+    setMessage(`Recruiter account for ${newUser.full_name} created successfully.`);
   };
 
   const updateUserStatus = async (userId, isActive) => {
@@ -4585,7 +4592,22 @@ function Dashboard({ role }) {
               </div>
             </section>
             <section className="panel admin-table-panel" id="admin-users">
-              <div className="section-heading"><div><span className="eyebrow">Access control</span><h2>User management</h2></div><span className="table-count">{filteredUsers.length} accounts</span></div>
+              <div className="section-heading">
+                <div>
+                  <span className="eyebrow">Access control</span>
+                  <h2>User management</h2>
+                </div>
+                <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+                  <span className="table-count">{filteredUsers.length} accounts</span>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => setCreateRecruiterModalOpen(true)}
+                  >
+                    + Add Recruiter
+                  </button>
+                </div>
+              </div>
               <div className="admin-filters">
                 <input aria-label="Search users" placeholder="Search name or email" value={userSearch} onChange={(event) => { setUserSearch(event.target.value); setUserPage(1); }} />
                 <select aria-label="Filter users by role" value={userRoleFilter} onChange={(event) => { setUserRoleFilter(event.target.value); setUserPage(1); }}>
@@ -4600,6 +4622,14 @@ function Dashboard({ role }) {
                 {!pagedUsers.length && <tr><td colSpan="5" className="table-empty">No accounts match these filters.</td></tr>}
               </tbody></table></div>
               {userPageCount > 1 && <div className="table-pagination"><span>Page {userPage} of {userPageCount}</span><button className="button button-secondary" disabled={userPage <= 1} onClick={() => setUserPage((page) => page - 1)}>Previous</button><button className="button button-secondary" disabled={userPage >= userPageCount} onClick={() => setUserPage((page) => page + 1)}>Next</button></div>}
+              {createRecruiterModalOpen && (
+                <CreateRecruiterModal
+                  open={createRecruiterModalOpen}
+                  onClose={() => setCreateRecruiterModalOpen(false)}
+                  onCreated={handleRecruiterCreated}
+                  companies={adminCompanies}
+                />
+              )}
             </section>
             <section className="panel admin-table-panel">
               <div className="section-heading"><div><span className="eyebrow">Company review</span><h2>Company approvals</h2></div></div>

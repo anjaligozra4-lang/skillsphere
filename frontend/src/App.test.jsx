@@ -189,6 +189,7 @@ describe("SkillSphere application shell", () => {
     );
 
     expect(await screen.findByText("Dashboard insights")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ Add Recruiter" })).toBeInTheDocument();
     expect(screen.getByText("Asha Candidate")).toBeInTheDocument();
     expect(screen.getByText("Frontend Engineer")).toBeInTheDocument();
     expect(await screen.findByText("4", { selector: "strong" })).toBeInTheDocument();
@@ -198,6 +199,9 @@ describe("SkillSphere application shell", () => {
     });
     expect(screen.getByText("Asha Candidate")).toBeInTheDocument();
     expect(within(screen.getAllByRole("table")[1]).getAllByRole("row")).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Recruiter" }));
+    expect(screen.getByRole("dialog", { name: "Add Recruiter Account" })).toBeInTheDocument();
   });
 
   it("allows admin to filter and add a 4-option MCQ in centralized Question Bank", async () => {

@@ -285,6 +285,36 @@ class CompanyRequest(BaseModel):
     location: str | None = None
 
 
+class AdminCreateUserRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    role: str = Field(default="recruiter")
+    company_id: int | None = None
+
+    @field_validator("full_name")
+    @classmethod
+    def normalize_full_name(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Full name must contain at least 2 characters")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_length(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must not exceed 72 UTF-8 bytes")
+        return value
+
+    @field_validator("role")
+    @classmethod
+    def validate_role(cls, value: str) -> str:
+        if value != "recruiter":
+            raise ValueError("Account creation is restricted to recruiters only")
+        return value
+
+
 def _client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
@@ -2324,6 +2354,55 @@ def admin_users(user=Depends(require_roles("admin")), db: Session = Depends(get_
         {"id": item.id, "full_name": item.full_name, "email": item.email, "role": item.role, "is_active": item.is_active}
         for item in users
     ]
+
+
+@admin_router.post("/users", status_code=201)
+def admin_create_user(
+    payload: AdminCreateUserRequest,
+    user=Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    if payload.role != "recruiter":
+        raise HTTPException(422, "Account creation is restricted to recruiters only")
+
+    email = str(payload.email).strip().lower()
+    existing_user = db.scalar(select(User).where(func.lower(User.email) == email))
+    if existing_user:
+        raise HTTPException(409, "Email is already registered")
+
+    if payload.company_id is not None:
+        company = db.get(Company, payload.company_id)
+        if not company:
+            raise HTTPException(404, "Company not found")
+
+    new_user = User(
+        email=email,
+        password_hash=hash_password(payload.password),
+        full_name=payload.full_name,
+        role="recruiter",
+        is_active=True,
+    )
+    try:
+        db.add(new_user)
+        db.flush()
+        recruiter = Recruiter(
+            user_id=new_user.id,
+            company_id=payload.company_id,
+        )
+        db.add(recruiter)
+        db.commit()
+        db.refresh(new_user)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Email is already registered") from exc
+
+    return {
+        "id": new_user.id,
+        "full_name": new_user.full_name,
+        "email": new_user.email,
+        "role": new_user.role,
+        "is_active": new_user.is_active,
+    }
 
 
 @admin_router.get("/companies")
