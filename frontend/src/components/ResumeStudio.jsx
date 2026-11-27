@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../api";
 import CandidateResumeSync, { studioValues } from "./CandidateResumeSync";
 
@@ -99,7 +99,12 @@ export default function ResumeStudio({ onFeedback, allowProfileSync = false, las
     }, 4500);
   };
 
-  const fetchDocumentsAndTemplates = async () => {
+  const showToastRef = useRef(showToast);
+  useEffect(() => {
+    showToastRef.current = showToast;
+  });
+
+  const fetchDocumentsAndTemplates = useCallback(async () => {
     try {
       setLoading(true);
       const [docsRes, tmplRes] = await Promise.all([
@@ -113,15 +118,15 @@ export default function ResumeStudio({ onFeedback, allowProfileSync = false, las
     } catch (err) {
       setDocuments([]);
       setTemplates(DEFAULT_TEMPLATES);
-      showToast(err?.response?.data?.detail || "Failed to load Resume Studio documents", true);
+      showToastRef.current?.(err?.response?.data?.detail || "Failed to load Resume Studio documents", true);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchDocumentsAndTemplates();
-  }, []);
+  }, [fetchDocumentsAndTemplates]);
 
   const openDocument = async (id) => {
     try {

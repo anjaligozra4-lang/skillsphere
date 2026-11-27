@@ -88,9 +88,9 @@ describe("QAScreenRecorder Component", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    global.MediaRecorder = MockMediaRecorder;
-    global.URL.createObjectURL = vi.fn(() => "blob:http://localhost/mock-video");
-    global.URL.revokeObjectURL = vi.fn();
+    window.MediaRecorder = MockMediaRecorder;
+    window.URL.createObjectURL = vi.fn(() => "blob:http://localhost/mock-video");
+    window.URL.revokeObjectURL = vi.fn();
 
     // Default mock navigator.mediaDevices
     Object.defineProperty(navigator, "mediaDevices", {

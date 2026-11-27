@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import api from "../api";
 
 export default function Candidate360Modal({
@@ -16,6 +16,11 @@ export default function Candidate360Modal({
   const [tpNotes, setTpNotes] = useState("");
   const [tpRating, setTpRating] = useState(5);
   const [savingTp, setSavingTp] = useState(false);
+  const onFeedbackRef = useRef(onFeedback);
+
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback;
+  }, [onFeedback]);
 
   useEffect(() => {
     if (!open || !candidateId) return;
@@ -31,7 +36,7 @@ export default function Candidate360Modal({
           setTpRating(res.data.talent_pool.rating || 5);
         }
       } catch (err) {
-        onFeedback?.(err?.response?.data?.detail || "Failed to load Candidate 360 profile", true);
+        onFeedbackRef.current?.(err?.response?.data?.detail || "Failed to load Candidate 360 profile", true);
       } finally {
         setLoading(false);
       }

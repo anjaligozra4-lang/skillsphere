@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../api";
 
 export default function ProctoringEvidenceModal({
@@ -14,8 +14,13 @@ export default function ProctoringEvidenceModal({
   const [activeSnapshot, setActiveSnapshot] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
   const [notesDraft, setNotesDraft] = useState({});
+  const onFeedbackRef = useRef(onFeedback);
 
-  const fetchEvidence = async () => {
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback;
+  }, [onFeedback]);
+
+  const fetchEvidence = useCallback(async () => {
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -26,15 +31,15 @@ export default function ProctoringEvidenceModal({
       setEvidenceList(Array.isArray(res?.data) ? res.data : Array.isArray(res?.data?.items) ? res.data.items : []);
     } catch (err) {
       setEvidenceList([]);
-      onFeedback?.(err?.response?.data?.detail || "Failed to load proctoring evidence", true);
+      onFeedbackRef.current?.(err?.response?.data?.detail || "Failed to load proctoring evidence", true);
     } finally {
       setLoading(false);
     }
-  };
+  }, [assignmentId, interviewId]);
 
   useEffect(() => {
     if (open) fetchEvidence();
-  }, [open, assignmentId, interviewId]);
+  }, [open, fetchEvidence]);
 
   if (!open) return null;
 

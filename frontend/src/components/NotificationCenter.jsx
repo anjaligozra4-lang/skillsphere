@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import api from "../api";
 
 function useSafePathname() {
   try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
     const loc = useLocation();
     return loc?.pathname || "";
   } catch {
@@ -21,7 +20,7 @@ export default function NotificationCenter({ onNavigate }) {
   const pathname = useSafePathname();
   const isAssessmentRoute = /^\/(assessment|video-assessment|live-interview)\//.test(pathname);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = useCallback(async () => {
     if (isAssessmentRoute) return;
     try {
       setLoading(true);
@@ -37,14 +36,14 @@ export default function NotificationCenter({ onNavigate }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [isAssessmentRoute]);
 
   useEffect(() => {
     if (isAssessmentRoute) return;
     fetchNotifications();
     const interval = setInterval(fetchNotifications, 25000); // Polling every 25s
     return () => clearInterval(interval);
-  }, [isAssessmentRoute]);
+  }, [fetchNotifications, isAssessmentRoute]);
 
   // Close when clicking outside
   useEffect(() => {

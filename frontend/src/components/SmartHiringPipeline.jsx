@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../api";
 
 const DRAGGABLE_STAGES = new Set([
@@ -42,7 +42,12 @@ export default function SmartHiringPipeline({
   const [draggedCard, setDraggedCard] = useState(null);
   const [dropStage, setDropStage] = useState(null);
 
-  const fetchBoard = async ({ quiet = false } = {}) => {
+  const onFeedbackRef = useRef(onFeedback);
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback;
+  }, [onFeedback]);
+
+  const fetchBoard = useCallback(async ({ quiet = false } = {}) => {
     try {
       if (!quiet) setLoading(true);
       const url = selectedJobId ? `/api/pipeline/board?job_id=${selectedJobId}` : "/api/pipeline/board";
@@ -50,16 +55,16 @@ export default function SmartHiringPipeline({
       const stages = Array.isArray(res?.data?.stages) ? res.data.stages : [];
       setBoardData({ stages });
     } catch (err) {
-      onFeedback?.(err?.response?.data?.detail || "Failed to load hiring pipeline board", true);
+      onFeedbackRef.current?.(err?.response?.data?.detail || "Failed to load hiring pipeline board", true);
       setBoardData({ stages: [] });
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedJobId]);
 
   useEffect(() => {
     fetchBoard();
-  }, [selectedJobId]);
+  }, [fetchBoard]);
 
   const handleStageTransition = async (applicationId, targetStage) => {
     if (movingId !== null || movingIds.current.size > 0 || movingIds.current.has(applicationId)) return;

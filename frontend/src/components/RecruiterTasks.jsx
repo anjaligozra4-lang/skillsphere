@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../api";
 
 export default function RecruiterTasks({ onFeedback }) {
@@ -15,8 +15,13 @@ export default function RecruiterTasks({ onFeedback }) {
     due_date: "",
   });
   const [creating, setCreating] = useState(false);
+  const onFeedbackRef = useRef(onFeedback);
 
-  const fetchTasks = async () => {
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback;
+  }, [onFeedback]);
+
+  const fetchTasks = useCallback(async () => {
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -28,15 +33,15 @@ export default function RecruiterTasks({ onFeedback }) {
       setTasks(list);
     } catch (err) {
       setTasks([]);
-      onFeedback?.(err?.response?.data?.detail || "Failed to load tasks", true);
+      onFeedbackRef.current?.(err?.response?.data?.detail || "Failed to load tasks", true);
     } finally {
       setLoading(false);
     }
-  };
+  }, [statusFilter, priorityFilter]);
 
   useEffect(() => {
     fetchTasks();
-  }, [statusFilter, priorityFilter]);
+  }, [fetchTasks]);
 
   const handleToggleTaskStatus = async (task) => {
     const nextStatus = task.status === "completed" ? "pending" : "completed";

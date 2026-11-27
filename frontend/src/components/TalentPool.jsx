@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../api";
 
 export default function TalentPool({ onFeedback, onSelectCandidate }) {
@@ -6,8 +6,13 @@ export default function TalentPool({ onFeedback, onSelectCandidate }) {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [tagFilter, setTagFilter] = useState("");
+  const onFeedbackRef = useRef(onFeedback);
 
-  const fetchTalentPool = async () => {
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback;
+  }, [onFeedback]);
+
+  const fetchTalentPool = useCallback(async () => {
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -19,15 +24,15 @@ export default function TalentPool({ onFeedback, onSelectCandidate }) {
       setRecords(list);
     } catch (err) {
       setRecords([]);
-      onFeedback?.(err?.response?.data?.detail || "Failed to load talent pool", true);
+      onFeedbackRef.current?.(err?.response?.data?.detail || "Failed to load talent pool", true);
     } finally {
       setLoading(false);
     }
-  };
+  }, [searchTerm, tagFilter]);
 
   useEffect(() => {
     fetchTalentPool();
-  }, [tagFilter]);
+  }, [fetchTalentPool]);
 
   const handleSearch = (e) => {
     e.preventDefault();

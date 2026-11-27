@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../api";
 
 export default function CameraProctoringModal({
@@ -14,6 +14,11 @@ export default function CameraProctoringModal({
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const lastCaptureTimeRef = useRef(0);
+  const onWarningRef = useRef(onWarning);
+
+  useEffect(() => {
+    onWarningRef.current = onWarning;
+  }, [onWarning]);
 
   const startCamera = async () => {
     try {
@@ -46,7 +51,7 @@ export default function CameraProctoringModal({
     }
   };
 
-  const captureSnapshot = () => {
+  const captureSnapshot = useCallback(() => {
     if (!videoRef.current || !cameraActive) return null;
     try {
       const canvas = document.createElement("canvas");
@@ -58,9 +63,9 @@ export default function CameraProctoringModal({
     } catch {
       return null;
     }
-  };
+  }, [cameraActive]);
 
-  const reportEvent = async (eventType, details) => {
+  const reportEvent = useCallback(async (eventType, details) => {
     const now = Date.now();
     // Cooldown 3 seconds between snapshots
     if (now - lastCaptureTimeRef.current < 3000) return;
@@ -79,13 +84,13 @@ export default function CameraProctoringModal({
 
       if (res.data?.warning) {
         setWarningMessage(res.data.warning);
-        onWarning?.(res.data.warning);
+        onWarningRef.current?.(res.data.warning);
         setTimeout(() => setWarningMessage(""), 5000);
       }
     } catch {
       // Ignore background capture error
     }
-  };
+  }, [assignmentId, interviewId, captureSnapshot]);
 
   // Browser event listeners for monitoring
   useEffect(() => {
@@ -116,7 +121,7 @@ export default function CameraProctoringModal({
       window.removeEventListener("blur", handleWindowBlur);
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
     };
-  }, [consentGranted, cameraActive]);
+  }, [consentGranted, cameraActive, reportEvent]);
 
   // Cleanup camera stream on exit
   useEffect(() => {

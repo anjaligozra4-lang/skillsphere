@@ -1,25 +1,30 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../api";
 
 export default function RecruitmentAnalytics({ onFeedback }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const onFeedbackRef = useRef(onFeedback);
 
-  const fetchAnalytics = async () => {
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback;
+  }, [onFeedback]);
+
+  const fetchAnalytics = useCallback(async () => {
     try {
       setLoading(true);
       const res = await api.get("/api/analytics/overview");
       setData(res.data);
     } catch (err) {
-      onFeedback?.(err?.response?.data?.detail || "Failed to load recruitment analytics", true);
+      onFeedbackRef.current?.(err?.response?.data?.detail || "Failed to load recruitment analytics", true);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchAnalytics();
-  }, []);
+  }, [fetchAnalytics]);
 
   const handleExportCsv = async () => {
     try {

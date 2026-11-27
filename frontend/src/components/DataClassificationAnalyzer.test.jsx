@@ -144,8 +144,8 @@ describe("DataClassificationAnalyzer Component", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    global.URL.createObjectURL = vi.fn(() => "blob:http://localhost/mock-csv");
-    global.URL.revokeObjectURL = vi.fn();
+    window.URL.createObjectURL = vi.fn(() => "blob:http://localhost/mock-csv");
+    window.URL.revokeObjectURL = vi.fn();
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   });
 

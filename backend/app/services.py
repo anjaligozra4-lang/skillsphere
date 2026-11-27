@@ -258,13 +258,20 @@ def extract_resume_pages(path: Path, mime_type: str) -> list[str]:
     if mime_type == "application/pdf":
         with fitz.open(path) as document:
             pages = []
+            ocr_error: Exception | None = None
             for page in document:
                 text = page.get_text().strip()
                 if not text:
-                    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-                    image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
-                    text = _ocr(image).strip()
+                    try:
+                        pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+                        image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+                        text = _ocr(image).strip()
+                    except (pytesseract.TesseractNotFoundError, pytesseract.TesseractError) as err:
+                        ocr_error = err
+                        text = ""
                 pages.append(text)
+            if not any(page.strip() for page in pages) and ocr_error is not None:
+                raise ocr_error
             return pages
 
     if mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":

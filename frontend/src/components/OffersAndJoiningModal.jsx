@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../api";
 
 export default function OffersAndJoiningModal({
@@ -13,6 +13,11 @@ export default function OffersAndJoiningModal({
   const [documents, setDocuments] = useState([]);
   const [joiningRecords, setJoiningRecords] = useState([]);
   const [loading, setLoading] = useState(true);
+  const onFeedbackRef = useRef(onFeedback);
+
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback;
+  }, [onFeedback]);
 
   // Recruiter form state for creating an offer
   const [offerDraft, setOfferDraft] = useState({
@@ -55,7 +60,7 @@ export default function OffersAndJoiningModal({
 
   const [downloadingOfferId, setDownloadingOfferId] = useState(null);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       setLoading(true);
       const [offersRes, docsRes, joinRes] = await Promise.all([
@@ -70,15 +75,15 @@ export default function OffersAndJoiningModal({
       setOffers([]);
       setDocuments([]);
       setJoiningRecords([]);
-      onFeedback?.(err?.response?.data?.detail || "Failed to load offer and onboarding data", true);
+      onFeedbackRef.current?.(err?.response?.data?.detail || "Failed to load offer and onboarding data", true);
     } finally {
       setLoading(false);
     }
-  };
+  }, [applicationId]);
 
   useEffect(() => {
     fetchData();
-  }, [applicationId]);
+  }, [fetchData]);
 
   const handleCreateOffer = async (e) => {
     e.preventDefault();
