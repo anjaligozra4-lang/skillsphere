@@ -129,26 +129,50 @@ export default function LandingPage() {
   return (
     <main className="landing-page-root">
       {/* ==============================================================
-          HERO SECTION (Preserves all existing content, links & metrics)
+          HERO SECTION (Enhanced Hero 1 Visual Inspiration + Full Compatibility)
           ============================================================== */}
-      <section className="hero">
+      <section className="hero hero-animated-container">
+        <div className="hero-ambient-glow" aria-hidden="true" />
         <div className="hero-copy">
-          <span className="eyebrow">Careers made clearer</span>
-          <h1>Discover roles that match your skills.</h1>
-          <p>Explore opportunities and get transparent resume-to-job skill insights.</p>
+          <div className="hero-eyebrow-wrapper">
+            <span className="hero-pill-badge">
+              <span className="hero-pill-dot" />
+              YOUR CAREER. YOUR NEXT CHAPTER.
+            </span>
+            <span className="eyebrow">Careers made clearer</span>
+          </div>
+
+          <div className="hero-headline-group">
+            <div className="hero-headline-display">
+              Discover Opportunities. <span className="hero-headline-accent">Build Your Future.</span>
+            </div>
+            <h1 className="hero-h1">Discover roles that match your skills.</h1>
+          </div>
+
+          <p className="hero-tagline">
+            Connect with the right opportunities, discover exceptional talent, and build a career without limits.
+          </p>
+          <p className="hero-subtitle">
+            Explore opportunities and get transparent resume-to-job skill insights.
+          </p>
+
           <div className="hero-actions">
-            <Link className="button" to="/jobs">
+            <Link className="button button-hero-primary" to="/jobs">
               Explore Jobs
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginLeft: "8px", verticalAlign: "middle" }}>
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="12 5 19 12 12 19" />
+              </svg>
+            </Link>
+            <Link className="button button-hero-secondary" to="/recruiter/login">
+              For Employers (Find Talent)
             </Link>
             <Link className="button button-secondary" to="/register">
               Join SkillSphere
             </Link>
-            <Link className="button button-secondary" to="/recruiter/login">
-              For Employers
-            </Link>
           </div>
         </div>
-        <div className="hero-card">
+        <div className="hero-card hero-glass-card">
           <div className="hero-card-header">
             <span>Skill match overview</span>
             <strong>92%</strong>

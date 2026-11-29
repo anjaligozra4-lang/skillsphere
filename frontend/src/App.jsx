@@ -35,6 +35,9 @@ import QAScreenRecorder from "./components/QAScreenRecorder";
 import DataClassificationAnalyzer from "./components/DataClassificationAnalyzer";
 import CreateRecruiterModal from "./components/CreateRecruiterModal";
 import LandingPage from "./components/LandingPage";
+import MetricCard from "./components/dashboard/MetricCard";
+import FunnelVisualizer from "./components/dashboard/FunnelVisualizer";
+import ActivityFeed from "./components/dashboard/ActivityFeed";
 import {
   APPLICATION_STATUS_OPTIONS,
   displayValue,
@@ -2484,7 +2487,7 @@ function Dashboard({ role }) {
                 </div>
 
                 <div className="candidate-stats-grid">
-                  <a href="#candidate-applications" className="candidate-stat-card stat-card-applications">
+                  <a href="#candidate-applications" className="candidate-stat-card stat-card-applications dashboard-metric-card metric-card-purple">
                     <div className="candidate-stat-header">
                       <span className="candidate-stat-label">Applications</span>
                       <span className="candidate-stat-icon-wrap" aria-hidden="true">
@@ -2501,7 +2504,7 @@ function Dashboard({ role }) {
                     </div>
                   </a>
 
-                  <a href="#candidate-saved-jobs" className="candidate-stat-card stat-card-saved">
+                  <a href="#candidate-saved-jobs" className="candidate-stat-card stat-card-saved dashboard-metric-card metric-card-blue">
                     <div className="candidate-stat-header">
                       <span className="candidate-stat-label">Saved Jobs</span>
                       <span className="candidate-stat-icon-wrap" aria-hidden="true">
@@ -2518,7 +2521,7 @@ function Dashboard({ role }) {
                     </div>
                   </a>
 
-                  <a href="#candidate-assessments" className="candidate-stat-card stat-card-assessments">
+                  <a href="#candidate-assessments" className="candidate-stat-card stat-card-assessments dashboard-metric-card metric-card-emerald">
                     <div className="candidate-stat-header">
                       <span className="candidate-stat-label">Assessments</span>
                       <span className="candidate-stat-icon-wrap" aria-hidden="true">
@@ -2535,7 +2538,7 @@ function Dashboard({ role }) {
                     </div>
                   </a>
 
-                  <a href="#candidate-interviews" className="candidate-stat-card stat-card-interviews">
+                  <a href="#candidate-interviews" className="candidate-stat-card stat-card-interviews dashboard-metric-card metric-card-orange">
                     <div className="candidate-stat-header">
                       <span className="candidate-stat-label">Interviews</span>
                       <span className="candidate-stat-icon-wrap" aria-hidden="true">
@@ -2568,6 +2571,51 @@ function Dashboard({ role }) {
                       </a>
                     </div>
                   </div>
+                </div>
+
+                <div className="candidate-analytics-duo-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "1.25rem", marginTop: "1.5rem" }}>
+                  <FunnelVisualizer
+                    title="Application Progression Tracker"
+                    subtitle="Track your status from submission to final hiring decision"
+                    totalCount={Math.max(items.applications?.length || 1, 1)}
+                    stages={[
+                      { label: "Submitted Applications", count: items.applications?.length || 0, color: "primary" },
+                      { label: "Skill Assessments Assigned", count: candidateAssessments.length, color: "blue" },
+                      { label: "Interviews Scheduled", count: candidateInterviews.length, color: "purple" },
+                      { label: "Offers / Saved Roles", count: items.savedJobs?.length || 0, color: "success" },
+                    ]}
+                  />
+                  <ActivityFeed
+                    title="Career Activity Feed"
+                    subtitle="Your latest application milestones, test notices & schedules"
+                    activities={[
+                      ...(items.applications || []).slice(0, 3).map((app) => ({
+                        id: `cand-app-${app.id}`,
+                        type: "application",
+                        title: `Applied to ${app.job_title || "Role"}`,
+                        description: `${app.company_name || "Company"} · Status: ${app.status?.replaceAll("_", " ")}`,
+                        badge: app.status,
+                        timestamp: app.created_at ? new Date(app.created_at).toLocaleDateString() : "Active",
+                      })),
+                      ...candidateInterviews.slice(0, 2).map((iv) => ({
+                        id: `cand-iv-${iv.id}`,
+                        type: "interview",
+                        title: `Interview: ${iv.job_title || "Round"}`,
+                        description: `${iv.mode || "Video"} · ${iv.status}`,
+                        badge: iv.status,
+                        timestamp: iv.scheduled_time ? new Date(iv.scheduled_time).toLocaleString() : "Upcoming",
+                      })),
+                      ...candidateAssessments.slice(0, 2).map((asmt) => ({
+                        id: `cand-asmt-${asmt.id}`,
+                        type: "assessment",
+                        title: `Assessment: ${asmt.title}`,
+                        description: `${asmt.questions_count || 5} questions · Status: ${asmt.status}`,
+                        badge: asmt.status,
+                        timestamp: "Evaluation",
+                      })),
+                    ].slice(0, 5)}
+                    emptyMessage="No application activity yet. Discover open jobs and apply to start tracking your progress."
+                  />
                 </div>
               </section>
           <section className="panel candidate-overview-panel profile-form-panel" id="candidate-profile">
@@ -3469,15 +3517,23 @@ function Dashboard({ role }) {
                     ),
                   },
                 ].map(({ key, label, hint, icon }, index) => (
-                  <div className={`stat-card stat-card-${index + 1}`} key={key}>
-                    <div className="stat-card-header">
-                      <span className="stat-card-label">{label}</span>
-                      <span className="stat-card-icon-pill" aria-hidden="true">{icon}</span>
+                  <div className={`stat-card stat-card-${index + 1} dashboard-metric-card metric-card-${["indigo", "emerald", "purple", "orange"][index % 4]}`} key={key}>
+                    <div className="stat-card-header metric-card-top">
+                      <span className="stat-card-label metric-card-title">{label}</span>
+                      <span className="stat-card-icon-pill metric-card-icon-container" aria-hidden="true">{icon}</span>
                     </div>
-                    <strong className="stat-value">
-                      <AnimatedNumber value={recruiterStats?.[key] ?? 0} />
-                    </strong>
-                    <span className="stat-card-hint">{hint}</span>
+                    <div className="metric-card-content">
+                      <strong className="stat-value metric-card-value">
+                        <AnimatedNumber value={recruiterStats?.[key] ?? 0} />
+                      </strong>
+                    </div>
+                    <div className="metric-card-footer">
+                      <span className="stat-card-hint metric-card-subtext">{hint}</span>
+                      <span className="metric-card-trend trend-up">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15" /></svg>
+                        <span>Active</span>
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -3573,6 +3629,31 @@ function Dashboard({ role }) {
                     </a>
                   </div>
                 </div>
+              </div>
+              <div className="recruiter-activity-stream-panel" style={{ marginTop: "1.25rem" }}>
+                <ActivityFeed
+                  title="Talent Acquisition Stream"
+                  subtitle="Recent applicant interactions and hiring activities"
+                  activities={[
+                    ...applicants.slice(0, 4).map((a) => ({
+                      id: `app-${a.id}`,
+                      type: "application",
+                      title: `Applicant: ${a.candidate_name || "Candidate"}`,
+                      description: `Applied for ${a.job_title || "Job"} · Score: ${a.match_score ? `${Number(a.match_score).toFixed(0)}%` : "Under review"}`,
+                      badge: a.status,
+                      timestamp: a.applied_at ? new Date(a.applied_at).toLocaleDateString() : "Recent",
+                    })),
+                    ...recruiterAssessments.slice(0, 2).map((asm) => ({
+                      id: `asm-${asm.id}`,
+                      type: "assessment",
+                      title: `Assessment: ${asm.title}`,
+                      description: `${asm.skill || "Technical"} · ${asm.questions_count || 5} questions`,
+                      badge: asm.status || "Active",
+                      timestamp: "Evaluation Ready",
+                    })),
+                  ].slice(0, 5)}
+                  emptyMessage="No recent candidate applications yet. Share active job links to start receiving applicants."
+                />
               </div>
             </section>
             <section className="panel profile-form-panel recruiter-company-card" id="recruiter-company">
@@ -4518,19 +4599,73 @@ function Dashboard({ role }) {
                     "Total candidate submissions"
                   ],
                 ].map(([key, label, icon, hint], index) => (
-                  <div className={`stat-card stat-card-${index + 1}`} key={key}>
-                    <div className="stat-card-header">
-                      <span className="stat-card-label">{label}</span>
-                      <span className="stat-card-icon-pill" aria-hidden="true">{icon}</span>
+                  <div className={`stat-card stat-card-${index + 1} dashboard-metric-card metric-card-${["purple", "blue", "emerald", "indigo", "rose", "mint"][index % 6]}`} key={key}>
+                    <div className="stat-card-header metric-card-top">
+                      <span className="stat-card-label metric-card-title">{label}</span>
+                      <span className="stat-card-icon-pill metric-card-icon-container" aria-hidden="true">{icon}</span>
                     </div>
-                    <AnimatedNumber value={stats?.[key] ?? 0} />
-                    <span className="stat-card-hint">{hint}</span>
+                    <div className="metric-card-content">
+                      <div className="metric-card-value">
+                        <AnimatedNumber value={stats?.[key] ?? 0} />
+                      </div>
+                    </div>
+                    <div className="metric-card-footer">
+                      <span className="stat-card-hint metric-card-subtext">{hint}</span>
+                      <span className="metric-card-trend trend-up">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15" /></svg>
+                        <span>Live</span>
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>
               <div className="analytics-grid">
                 <AnalyticsChart title="New registrations" data={adminTrends.registrations} color="chart-purple" />
                 <AnalyticsChart title="Job applications" data={adminTrends.applications} color="chart-mint" />
+              </div>
+              <div className="admin-analytics-duo-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "1.25rem", marginTop: "1.25rem" }}>
+                <FunnelVisualizer
+                  title="Platform Conversion Funnel"
+                  subtitle="System-wide candidate pipeline & engagement"
+                  totalCount={stats?.applications || adminJobs.length || 0}
+                  stages={[
+                    { label: "Registered Accounts", count: stats?.users ?? 0, color: "primary" },
+                    { label: "Active Candidates", count: stats?.candidates ?? 0, color: "blue" },
+                    { label: "Active Requisitions", count: stats?.active_jobs ?? 0, color: "purple" },
+                    { label: "Job Applications", count: stats?.applications ?? 0, color: "success" },
+                  ]}
+                />
+                <ActivityFeed
+                  title="Platform Activity Feed"
+                  subtitle="Recent platform moderation & user actions"
+                  activities={[
+                    ...adminJobs.slice(0, 3).map((j) => ({
+                      id: `job-${j.id}`,
+                      type: "job",
+                      title: `Job: ${j.title}`,
+                      description: `${j.company || "Company"} · Status: ${j.status}`,
+                      badge: j.status,
+                      timestamp: "Recent",
+                    })),
+                    ...adminUsers.slice(0, 3).map((u) => ({
+                      id: `user-${u.id}`,
+                      type: "user",
+                      title: `Account: ${u.full_name}`,
+                      description: `${u.email} · Role: ${u.role}`,
+                      badge: u.role,
+                      timestamp: u.is_active ? "Active" : "Disabled",
+                    })),
+                    ...proctoringEvents.slice(0, 2).map((e) => ({
+                      id: `proc-${e.id}`,
+                      type: "assessment",
+                      title: `Alert: ${e.candidate_name || "Candidate"}`,
+                      description: `${e.event_type} during ${e.assessment_title || "assessment"}`,
+                      badge: "Review",
+                      timestamp: e.created_at ? new Date(e.created_at).toLocaleTimeString() : "Recent",
+                    })),
+                  ].slice(0, 6)}
+                  emptyMessage="No recent platform moderation events to report."
+                />
               </div>
             </section>
             <section className="panel admin-table-panel" id="admin-jobs">
