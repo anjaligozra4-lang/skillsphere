@@ -648,12 +648,15 @@ def forgot_password_request_otp(
     db.commit()
 
     # Dispatch email
-    send_password_reset_email(
-        to_email=user.email,
-        full_name=user.full_name,
-        otp_code=otp_code,
-        expire_minutes=expire_minutes,
-    )
+    try:
+        send_password_reset_email(
+            to_email=user.email,
+            full_name=user.full_name,
+            otp_code=otp_code,
+            expire_minutes=expire_minutes,
+        )
+    except Exception as exc:
+        logger.error("Failed to dispatch password reset email to %s: %s", user.email, exc)
 
     return {
         "message": "If this email is registered, a password reset code has been sent.",
