@@ -38,6 +38,7 @@ from app.models import (
     PlatformSetting,
     Recruiter,
     Resume,
+    Skill,
     SupportTicket,
     SupportTicketMessage,
     User,
@@ -756,3 +757,28 @@ def test_dry_run_never_executes_setval_on_postgresql(sqlite_databases, monkeypat
     # 2. Assert setval was NEVER executed
     setval_calls = [s for s in executed_sqls if "setval" in s.lower()]
     assert len(setval_calls) == 0, f"Expected 0 setval calls in dry-run, found: {setval_calls}"
+
+
+def test_skill_taxonomy_migration_without_category_attribute(sqlite_databases):
+    """Regression test: verify skills migrate with name and normalized_name without category error."""
+    src_engine = sqlite_databases["src_engine"]
+    with Session(src_engine) as session:
+        s1 = Skill(name="Python", normalized_name="python")
+        s2 = Skill(name="FastAPI", normalized_name="fastapi")
+        session.add_all([s1, s2])
+        session.commit()
+
+    stats = run_migration(
+        source_url=sqlite_databases["src_url"],
+        target_url=sqlite_databases["tgt_url"],
+        execute=True,
+    )
+
+    tgt_engine = sqlite_databases["tgt_engine"]
+    with Session(tgt_engine) as session:
+        migrated_skills = session.execute(select(Skill)).scalars().all()
+        assert len(migrated_skills) == 2
+        names = {s.name for s in migrated_skills}
+        assert "Python" in names
+        assert "FastAPI" in names
+        assert stats.inserted.get("skills") == 2

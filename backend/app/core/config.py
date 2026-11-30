@@ -52,6 +52,16 @@ class Settings(BaseSettings):
     otp_resend_cooldown_seconds: int = 30
     otp_max_attempts: int = 5
 
+    # Resend Transactional Email API (HTTP REST, works on Render Free)
+    resend_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("resend_api_key", "RESEND_API_KEY"),
+    )
+    resend_from_email: str = Field(
+        default="SkillSphere <onboarding@resend.dev>",
+        validation_alias=AliasChoices("resend_from_email", "RESEND_FROM_EMAIL"),
+    )
+
     # SMTP Email configuration
     smtp_host: str = ""
     smtp_port: int = 587

@@ -184,6 +184,74 @@ def _send_email_via_smtp(to_email: str, subject: str, text_body: str, html_body:
         raise
 
 
+def _send_email_via_resend(to_email: str, subject: str, text_body: str, html_body: str) -> None:
+    settings = get_settings()
+    api_key = (getattr(settings, "resend_api_key", "") or "").strip()
+    if not api_key:
+        raise EmailConfigurationError("Resend API key is not configured.")
+    from_email = (getattr(settings, "resend_from_email", "") or "").strip() or "SkillSphere <onboarding@resend.dev>"
+
+    payload = {
+        "from": from_email,
+        "to": [to_email.strip()],
+        "subject": subject,
+        "text": text_body,
+        "html": html_body,
+    }
+
+    try:
+        import httpx
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                "https://api.resend.com/emails",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            if resp.status_code >= 400:
+                logger.warning("Resend API rejected email: status=%s body=%s", resp.status_code, resp.text)
+                raise EmailDeliveryError(f"Resend email delivery failed with status {resp.status_code}: {resp.text}")
+            logger.info("Email delivered successfully via Resend API to %s", to_email)
+    except EmailDeliveryError:
+        raise
+    except Exception as exc:
+        logger.warning("Resend API delivery error for %s: %s", to_email, type(exc).__name__)
+        raise EmailDeliveryError(f"Email delivery failed via Resend API: {sanitize_email_error(exc, api_key)}") from exc
+
+
+def send_email(to_email: str, subject: str, text_body: str, html_body: str) -> None:
+    """Send an email using Resend (preferred for Render Free) or SMTP fallback."""
+    settings = get_settings()
+
+    # 1. If Resend API key is configured, use Resend API directly over HTTPS
+    if (getattr(settings, "resend_api_key", None) or "").strip():
+        try:
+            _send_email_via_resend(to_email, subject, text_body, html_body)
+            return
+        except Exception as exc:
+            logger.warning("Resend delivery failed; checking if SMTP fallback is available: %s", exc)
+            if is_smtp_configured():
+                _send_email_via_smtp(to_email, subject, text_body, html_body)
+                return
+            raise
+
+    # 2. If SMTP is configured or QA environment, use SMTP
+    if is_smtp_configured() or settings.app_env.strip().lower() == "qa":
+        _send_email_via_smtp(to_email, subject, text_body, html_body)
+        return
+
+    # 3. In development / testing without email configured, log safely rather than crash
+    if settings.app_env.strip().lower() in ("development", "test", "testing"):
+        logger.warning("Email delivery skipped (no Resend API key or SMTP configured) for recipient: %s", to_email)
+        return
+
+    raise EmailConfigurationError(
+        "No email provider is configured. Please configure RESEND_API_KEY (recommended for Render) or SMTP settings."
+    )
+
+
 def send_otp_email(to_email: str, full_name: str, otp_code: str, expire_minutes: int = 5) -> None:
     safe_name = html.escape(full_name or "SkillSphere User")
     safe_otp = html.escape(otp_code)
@@ -233,7 +301,62 @@ def send_otp_email(to_email: str, full_name: str, otp_code: str, expire_minutes:
 </body>
 </html>"""
 
-    _send_email_via_smtp(to_email, subject, text_body, html_body)
+    send_email(to_email, subject, text_body, html_body)
+
+
+def send_password_reset_email(to_email: str, full_name: str, otp_code: str, expire_minutes: int = 10) -> None:
+    safe_name = html.escape(full_name or "SkillSphere User")
+    safe_otp = html.escape(otp_code)
+    subject = "SkillSphere Password Reset Verification Code"
+
+    text_body = (
+        f"Hello {full_name or 'there'},\n\n"
+        f"You recently requested to reset the password for your SkillSphere account.\n\n"
+        f"Your six-digit password reset verification code is: {otp_code}\n\n"
+        f"This code will expire in {expire_minutes} minutes and allows up to 5 verification attempts.\n\n"
+        "If you did not request this password reset, please ignore this email. Your current password remains secure.\n\n"
+        "— SkillSphere Security Team"
+    )
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:24px;background:#f4f6fb;font-family:Arial,Helvetica,sans-serif;color:#18213a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 16px rgba(0,0,0,0.06);">
+    <tr>
+      <td style="padding:28px 32px;background:linear-gradient(135deg,#4f46e5 0%,#6366f1 50%,#0891b2 100%);color:#ffffff;">
+        <div style="font-size:24px;font-weight:800;letter-spacing:-0.5px;">SkillSphere</div>
+        <div style="font-size:13px;opacity:0.92;margin-top:4px;font-weight:500;">Password Reset Verification</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:32px;">
+        <p style="margin:0 0 16px;font-size:16px;font-weight:600;color:#1e293b;">Hello {safe_name},</p>
+        <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#475569;">
+          We received a request to reset the password for your SkillSphere account. Enter the six-digit verification code below to set a new password:
+        </p>
+        <div style="margin:24px 0;padding:20px;text-align:center;background:#f8fafc;border:1.5px dashed #c7d2fe;border-radius:12px;">
+          <span style="font-size:34px;font-weight:800;letter-spacing:10px;color:#4f46e5;font-family:monospace;display:inline-block;padding-left:10px;">{safe_otp}</span>
+        </div>
+        <div style="margin:20px 0 0;padding:12px 16px;background:#eff6ff;border-radius:8px;border-left:4px solid #3b82f6;">
+          <p style="margin:0;font-size:13px;line-height:1.5;color:#1e40af;">
+            ⏳ <strong>Security Notice:</strong> This code is valid for <strong>{expire_minutes} minutes</strong> and allows a maximum of 5 verification attempts.
+          </p>
+        </div>
+        <p style="margin:20px 0 0;font-size:12px;color:#64748b;line-height:1.6;">
+          If you did not request a password reset, you can safely disregard this email. Your current password remains active and secure. Never share this code with anyone.
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:18px 32px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;text-align:center;">
+        SkillSphere Recruitment Platform · Automated Security Notification
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+    send_email(to_email, subject, text_body, html_body)
 
 
 _ASSESSMENT_EMAIL_CONFIG: dict[str, dict[str, str]] = {
@@ -518,7 +641,7 @@ def send_assessment_invitation_email(
         raw_token=raw_token,
         portal_url=portal_url,
     )
-    _send_email_via_smtp(recipient, subject, text_body, html_body)
+    send_email(recipient, subject, text_body, html_body)
 
 
 def send_assessment_scheduled_email(
@@ -1169,7 +1292,7 @@ def send_application_status_email(
         note=note,
         portal_url=portal_url,
     )
-    _send_email_via_smtp(recipient, subject, text_body, html_body)
+    send_email(recipient, subject, text_body, html_body)
 
 
 def send_application_shortlisted_email(
@@ -1285,7 +1408,7 @@ def send_interview_notification_email(
         previous_scheduled_at=previous_scheduled_at,
         portal_url=portal_url,
     )
-    _send_email_via_smtp(recipient, subject, text_body, html_body)
+    send_email(recipient, subject, text_body, html_body)
 
 
 def send_interview_scheduled_email(

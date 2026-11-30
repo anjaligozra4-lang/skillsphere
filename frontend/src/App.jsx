@@ -325,6 +325,151 @@ function AuthPage({ register = false, adminLogin = false, recruiterLogin = false
   const [showResetHelp, setShowResetHelp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  // Forgot Password & Email OTP flow states
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotStep, setForgotStep] = useState(1); // 1: Email, 2: OTP, 3: New Password
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
+  const [forgotError, setForgotError] = useState("");
+  const [forgotSuccess, setForgotSuccess] = useState("");
+  const [loginSuccessMessage, setLoginSuccessMessage] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    let timer;
+    if (resendCooldown > 0) {
+      timer = setInterval(() => {
+        setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+      }, 1000);
+    }
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
+  const handleStartForgotPassword = () => {
+    setForgotMode(true);
+    setForgotStep(1);
+    setForgotEmail(form.email || "");
+    setOtpCode("");
+    setResetToken("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setForgotError("");
+    setForgotSuccess("");
+    setError("");
+    setLoginSuccessMessage("");
+  };
+
+  const handleCancelForgotPassword = () => {
+    setForgotMode(false);
+    setForgotStep(1);
+    setForgotError("");
+    setForgotSuccess("");
+  };
+
+  const handleRequestOtp = async (e) => {
+    e?.preventDefault();
+    const cleanEmail = (forgotEmail || "").trim().toLowerCase();
+    if (!cleanEmail) {
+      setForgotError("Please enter your registered email address.");
+      return;
+    }
+    setForgotError("");
+    setForgotSuccess("");
+    setForgotSubmitting(true);
+    try {
+      const res = await api.post("/api/auth/forgot-password/request-otp", { email: cleanEmail });
+      setForgotSuccess(res.data?.message || "A verification code has been sent to your email.");
+      setResendCooldown(res.data?.cooldown_seconds || 30);
+      setForgotStep(2);
+    } catch (err) {
+      setForgotError(await parseApiError(err, "Failed to send verification code. Please try again."));
+    } finally {
+      setForgotSubmitting(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0 || forgotSubmitting) return;
+    const cleanEmail = (forgotEmail || "").trim().toLowerCase();
+    setForgotError("");
+    setForgotSuccess("");
+    setForgotSubmitting(true);
+    try {
+      const res = await api.post("/api/auth/forgot-password/request-otp", { email: cleanEmail });
+      setForgotSuccess("New verification code sent! Please check your email inbox.");
+      setResendCooldown(res.data?.cooldown_seconds || 30);
+    } catch (err) {
+      setForgotError(await parseApiError(err, "Failed to resend code. Please wait before trying again."));
+    } finally {
+      setForgotSubmitting(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e?.preventDefault();
+    const cleanOtp = (otpCode || "").trim();
+    if (cleanOtp.length !== 6 || !/^\d{6}$/.test(cleanOtp)) {
+      setForgotError("Please enter the complete 6-digit verification code.");
+      return;
+    }
+    setForgotError("");
+    setForgotSuccess("");
+    setForgotSubmitting(true);
+    try {
+      const res = await api.post("/api/auth/forgot-password/verify-otp", {
+        email: (forgotEmail || "").trim().toLowerCase(),
+        otp: cleanOtp,
+      });
+      setResetToken(res.data?.reset_token || "");
+      setForgotSuccess("Code verified successfully! Now create your new password.");
+      setForgotStep(3);
+    } catch (err) {
+      setForgotError(await parseApiError(err, "Invalid or expired verification code."));
+    } finally {
+      setForgotSubmitting(false);
+    }
+  };
+
+  const handleResetPassword = async (e) => {
+    e?.preventDefault();
+    if (newPassword.length < 8) {
+      setForgotError("Password must be at least 8 characters long.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setForgotError("Passwords do not match. Please verify both passwords.");
+      return;
+    }
+    setForgotError("");
+    setForgotSuccess("");
+    setForgotSubmitting(true);
+    try {
+      const res = await api.post("/api/auth/forgot-password/reset-password", {
+        email: (forgotEmail || "").trim().toLowerCase(),
+        reset_token: resetToken,
+        new_password: newPassword,
+      });
+      setForm((prev) => ({ ...prev, email: (forgotEmail || "").trim().toLowerCase(), password: "" }));
+      setLoginSuccessMessage(res.data?.message || "Password reset successful! Please log in with your new password.");
+      setForgotMode(false);
+      setForgotStep(1);
+      setResetToken("");
+      setOtpCode("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch (err) {
+      setForgotError(await parseApiError(err, "Unable to reset password. Please request a new verification code."));
+    } finally {
+      setForgotSubmitting(false);
+    }
+  };
+
   useEffect(() => {
     if (adminLogin) {
       setSelectedRoleTab("admin");
@@ -486,7 +631,179 @@ function AuthPage({ register = false, adminLogin = false, recruiterLogin = false
             <span><strong>Smart</strong> skill matching</span>
           </div>
         </div>
-        <form className="auth-card" onSubmit={submit}>
+        {forgotMode ? (
+          <form
+            className="auth-card"
+            onSubmit={
+              forgotStep === 1
+                ? handleRequestOtp
+                : forgotStep === 2
+                ? handleVerifyOtp
+                : handleResetPassword
+            }
+          >
+            <span className="eyebrow">
+              {forgotStep === 1
+                ? "Account recovery"
+                : forgotStep === 2
+                ? "Email verification"
+                : "New credentials"}
+            </span>
+            <h1>
+              {forgotStep === 1
+                ? "Reset your password"
+                : forgotStep === 2
+                ? "Enter verification code"
+                : "Set new password"}
+            </h1>
+            <p className="auth-subtitle">
+              {forgotStep === 1
+                ? "Enter your registered email address to receive a 6-digit verification code."
+                : forgotStep === 2
+                ? `We sent a 6-digit verification code to ${forgotEmail || "your email"}. Please enter it below.`
+                : `Create a strong new password for ${forgotEmail || "your account"} (minimum 8 characters).`}
+            </p>
+
+            {forgotError && <p className="error" role="alert">{forgotError}</p>}
+            {forgotSuccess && <p className="auth-success-banner" role="status">{forgotSuccess}</p>}
+
+            {forgotStep === 1 && (
+              <>
+                <label htmlFor="forgot-email" className="sr-only">Registered email address</label>
+                <input
+                  id="forgot-email"
+                  required
+                  type="email"
+                  placeholder="Registered email address"
+                  value={forgotEmail}
+                  onChange={(e) => setForgotEmail(e.target.value)}
+                  autoFocus
+                />
+                <button className="button" type="submit" disabled={forgotSubmitting}>
+                  {forgotSubmitting ? "Sending code..." : "Send Verification Code"}
+                </button>
+              </>
+            )}
+
+            {forgotStep === 2 && (
+              <>
+                <div className="otp-input-wrapper">
+                  <label htmlFor="otp-input" className="sr-only">6-digit verification code</label>
+                  <input
+                    id="otp-input"
+                    required
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]*"
+                    maxLength={6}
+                    className="otp-input"
+                    placeholder="000000"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    autoFocus
+                  />
+                </div>
+
+                <div className="otp-resend-row">
+                  {resendCooldown > 0 ? (
+                    <span className="resend-countdown">Resend code in {resendCooldown}s</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={forgotSubmitting}
+                      onClick={handleResendOtp}
+                    >
+                      Resend code
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="text-button text-muted-button"
+                    onClick={() => {
+                      setForgotStep(1);
+                      setForgotError("");
+                      setForgotSuccess("");
+                    }}
+                  >
+                    Change email
+                  </button>
+                </div>
+
+                <button
+                  className="button"
+                  type="submit"
+                  disabled={forgotSubmitting || otpCode.trim().length !== 6}
+                >
+                  {forgotSubmitting ? "Verifying..." : "Verify Code"}
+                </button>
+              </>
+            )}
+
+            {forgotStep === 3 && (
+              <>
+                <div className="password-field">
+                  <input
+                    required
+                    minLength="8"
+                    type={showNewPassword ? "text" : "password"}
+                    placeholder="New password (min. 8 characters)"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    autoFocus
+                  />
+                  <button
+                    className="password-toggle"
+                    type="button"
+                    aria-label={showNewPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowNewPassword((v) => !v)}
+                  >
+                    {showNewPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
+
+                <div className="password-field">
+                  <input
+                    required
+                    minLength="8"
+                    type={showConfirmPassword ? "text" : "password"}
+                    placeholder="Confirm new password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                  <button
+                    className="password-toggle"
+                    type="button"
+                    aria-label={showConfirmPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                  >
+                    {showConfirmPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
+
+                <button
+                  className="button"
+                  type="submit"
+                  disabled={forgotSubmitting || newPassword.length < 8 || newPassword !== confirmPassword}
+                >
+                  {forgotSubmitting ? "Updating password..." : "Reset Password"}
+                </button>
+              </>
+            )}
+
+            <div className="auth-alternate-links">
+              <button
+                type="button"
+                className="text-button"
+                onClick={handleCancelForgotPassword}
+              >
+                &larr; Back to login
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form className="auth-card" onSubmit={submit}>
           <span className="eyebrow">{eyebrowText}</span>
           <h1>{formTitle}</h1>
           {!register && selectedRoleTab === "recruiter" && (
@@ -696,11 +1013,17 @@ function AuthPage({ register = false, adminLogin = false, recruiterLogin = false
                 </button>
               </div>
 
+              {loginSuccessMessage && (
+                <div className="auth-success-banner" role="status">
+                  {loginSuccessMessage}
+                </div>
+              )}
+
               {error && <p className="error" role="alert">{error}</p>}
 
               {!register && (
                 <div className="forgot-password-row">
-                  <button className="text-button" type="button" onClick={() => setShowResetHelp((visible) => !visible)}>
+                  <button className="text-button" type="button" onClick={handleStartForgotPassword}>
                     Forgot password?
                   </button>
                 </div>
@@ -761,6 +1084,7 @@ function AuthPage({ register = false, adminLogin = false, recruiterLogin = false
             </>
           )}
         </form>
+      )}
       </section>
     </main>
   );

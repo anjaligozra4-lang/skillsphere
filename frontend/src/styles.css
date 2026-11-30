@@ -704,6 +704,70 @@ nav a:hover {
   font-size: 13px;
 }
 
+.auth-success-banner {
+  padding: 12px 14px;
+  color: #065f46;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.otp-input-wrapper {
+  margin: 6px 0;
+}
+
+.otp-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
+  font-size: 26px !important;
+  font-weight: 700 !important;
+  letter-spacing: 12px !important;
+  text-align: center !important;
+  padding: 12px 8px 12px 20px !important;
+  background: var(--surface) !important;
+  border: 1.5px solid var(--border) !important;
+  border-radius: 10px !important;
+  color: var(--text) !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.otp-input:focus {
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15) !important;
+  outline: none !important;
+}
+
+.otp-resend-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 4px 0 10px;
+  font-size: 13px;
+}
+
+.resend-countdown {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.text-muted-button {
+  color: var(--text-muted) !important;
+  font-weight: 500 !important;
+}
+
+.text-muted-button:hover {
+  color: var(--text) !important;
+  text-decoration: underline;
+}
+
 /* =========================================
    BUTTONS
 ========================================= */

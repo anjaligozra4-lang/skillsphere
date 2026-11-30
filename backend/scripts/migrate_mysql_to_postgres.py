@@ -177,7 +177,15 @@ def run_migration(
     source_session = source_session_factory()
 
     # 2. Connect to Target
-    target_engine = create_engine(target_url)
+    target_connect_args = {}
+    if "postgres" in target_url:
+        target_connect_args = {
+            "keepalives": 1,
+            "keepalives_idle": 30,
+            "keepalives_interval": 10,
+            "keepalives_count": 5,
+        }
+    target_engine = create_engine(target_url, pool_pre_ping=True, connect_args=target_connect_args)
     target_session_factory = sessionmaker(bind=target_engine)
     target_session = target_session_factory()
 
@@ -232,6 +240,7 @@ def run_migration(
 
         print("\n--- PHASE 2: Migrating Skills Taxonomy ---")
         local_skills = source_session.execute(select(Skill)).scalars().all()
+        pending_skills = []
         for ls in local_skills:
             norm_name = ls.name.strip().lower()
             if norm_name in existing_skills_by_name:
@@ -239,15 +248,19 @@ def run_migration(
                 ctx.skill_map[ls.id] = matched.id
                 stats.log_reused("skills")
             else:
-                new_skill = Skill(name=ls.name.strip(), category=ls.category)
+                new_skill = Skill(name=ls.name.strip(), normalized_name=norm_name)
                 target_session.add(new_skill)
-                target_session.flush()
-                ctx.skill_map[ls.id] = new_skill.id
-                existing_skills_by_name[norm_name] = new_skill
+                pending_skills.append((ls.id, new_skill, norm_name))
                 stats.log_insert("skills")
+        if pending_skills:
+            target_session.flush()
+            for orig_id, new_skill, norm_name in pending_skills:
+                ctx.skill_map[orig_id] = new_skill.id
+                existing_skills_by_name[norm_name] = new_skill
 
         print("\n--- PHASE 3: Migrating Companies ---")
         local_companies = source_session.execute(select(Company)).scalars().all()
+        pending_companies = []
         for lc in local_companies:
             norm_name = lc.name.strip().lower()
             if norm_name in existing_companies_by_name:
@@ -265,13 +278,17 @@ def run_migration(
                     updated_at=lc.updated_at or datetime.now(timezone.utc),
                 )
                 target_session.add(new_comp)
-                target_session.flush()
-                ctx.company_map[lc.id] = new_comp.id
-                existing_companies_by_name[norm_name] = new_comp
+                pending_companies.append((lc.id, new_comp, norm_name))
                 stats.log_insert("companies")
+        if pending_companies:
+            target_session.flush()
+            for orig_id, new_comp, norm_name in pending_companies:
+                ctx.company_map[orig_id] = new_comp.id
+                existing_companies_by_name[norm_name] = new_comp
 
         print("\n--- PHASE 4: Migrating Users (Preserving Existing Production Accounts) ---")
         local_users = source_session.execute(select(User)).scalars().all()
+        pending_users = []
         for lu in local_users:
             norm_email = lu.email.strip().lower()
             if norm_email in existing_users_by_email:
@@ -291,13 +308,17 @@ def run_migration(
                     updated_at=lu.updated_at or datetime.now(timezone.utc),
                 )
                 target_session.add(new_user)
-                target_session.flush()
-                ctx.user_map[lu.id] = new_user.id
-                existing_users_by_email[norm_email] = new_user
+                pending_users.append((lu.id, new_user, norm_email))
                 stats.log_insert("users")
+        if pending_users:
+            target_session.flush()
+            for orig_id, new_user, norm_email in pending_users:
+                ctx.user_map[orig_id] = new_user.id
+                existing_users_by_email[norm_email] = new_user
 
         print("\n--- PHASE 5: Migrating Question Bank ---")
         local_qb = source_session.execute(select(QuestionBank)).scalars().all()
+        pending_qb = []
         for lq in local_qb:
             norm_key = (lq.question_text.strip().lower(), lq.question_type or "mcq")
             if norm_key in existing_qb_by_text:
@@ -322,13 +343,17 @@ def run_migration(
                     updated_at=lq.updated_at or datetime.now(timezone.utc),
                 )
                 target_session.add(new_q)
-                target_session.flush()
-                ctx.qb_map[lq.id] = new_q.id
-                existing_qb_by_text[norm_key] = new_q
+                pending_qb.append((lq.id, new_q, norm_key))
                 stats.log_insert("question_bank")
+        if pending_qb:
+            target_session.flush()
+            for orig_id, new_q, norm_key in pending_qb:
+                ctx.qb_map[orig_id] = new_q.id
+                existing_qb_by_text[norm_key] = new_q
 
         print("\n--- PHASE 6: Migrating Recruiter Profiles ---")
         local_recruiters = source_session.execute(select(Recruiter)).scalars().all()
+        pending_rec = []
         for lr in local_recruiters:
             target_user_id = ctx.user_map.get(lr.user_id)
             if not target_user_id:
@@ -353,13 +378,17 @@ def run_migration(
                     updated_at=lr.updated_at or datetime.now(timezone.utc),
                 )
                 target_session.add(new_recruiter)
-                target_session.flush()
-                ctx.recruiter_map[lr.id] = new_recruiter.id
-                existing_recruiters_by_user_id[target_user_id] = new_recruiter
+                pending_rec.append((lr.id, new_recruiter, target_user_id))
                 stats.log_insert("recruiters")
+        if pending_rec:
+            target_session.flush()
+            for orig_id, new_rec, target_user_id in pending_rec:
+                ctx.recruiter_map[orig_id] = new_rec.id
+                existing_recruiters_by_user_id[target_user_id] = new_rec
 
         print("\n--- PHASE 7: Migrating Candidate Profiles & Skills ---")
         local_candidates = source_session.execute(select(Candidate)).scalars().all()
+        pending_cand = []
         for lc in local_candidates:
             target_user_id = ctx.user_map.get(lc.user_id)
             if not target_user_id:
@@ -391,10 +420,13 @@ def run_migration(
                     updated_at=lc.updated_at or datetime.now(timezone.utc),
                 )
                 target_session.add(new_cand)
-                target_session.flush()
-                ctx.candidate_map[lc.id] = new_cand.id
-                existing_candidates_by_user_id[target_user_id] = new_cand
+                pending_cand.append((lc.id, new_cand, target_user_id))
                 stats.log_insert("candidates")
+        if pending_cand:
+            target_session.flush()
+            for orig_id, new_cand, target_user_id in pending_cand:
+                ctx.candidate_map[orig_id] = new_cand.id
+                existing_candidates_by_user_id[target_user_id] = new_cand
 
         existing_cand_skills = set(
             target_session.execute(select(CandidateSkill.candidate_id, CandidateSkill.skill_id)).all()
@@ -410,6 +442,7 @@ def run_migration(
 
         print("\n--- PHASE 8: Migrating Jobs & Requirements ---")
         local_jobs = source_session.execute(select(Job)).scalars().all()
+        pending_jobs = []
         for lj in local_jobs:
             target_recruiter_id = ctx.recruiter_map.get(lj.recruiter_id)
             target_company_id = ctx.company_map.get(lj.company_id)
@@ -435,9 +468,12 @@ def run_migration(
                 updated_at=lj.updated_at or datetime.now(timezone.utc),
             )
             target_session.add(new_job)
-            target_session.flush()
-            ctx.job_map[lj.id] = new_job.id
+            pending_jobs.append((lj.id, new_job))
             stats.log_insert("jobs")
+        if pending_jobs:
+            target_session.flush()
+            for orig_id, new_job in pending_jobs:
+                ctx.job_map[orig_id] = new_job.id
 
         existing_job_skills = set(
             target_session.execute(select(JobSkill.job_id, JobSkill.skill_id)).all()
@@ -469,6 +505,7 @@ def run_migration(
         if not uploads_path.is_dir():
             uploads_path = BACKEND_DIR / "uploads"
 
+        pending_resumes = []
         for lr in local_resumes:
             target_candidate_id = ctx.candidate_map.get(lr.candidate_id)
             if not target_candidate_id:
@@ -510,8 +547,7 @@ def run_migration(
                     updated_at=lr.updated_at or datetime.now(timezone.utc),
                 )
                 target_session.add(new_resume)
-                target_session.flush()
-                ctx.resume_map[lr.id] = new_resume.id
+                pending_resumes.append((lr.id, new_resume))
                 stats.log_insert("resumes")
             else:
                 stats.log_skipped(
@@ -519,9 +555,14 @@ def run_migration(
                     f"Resume ID {lr.id} ({lr.original_filename}) skipped: physical file not found on disk.",
                 )
                 stats.log_warning(f"Resume ID {lr.id} ({lr.original_filename}) missing physical file at {lr.file_path}")
+        if pending_resumes:
+            target_session.flush()
+            for orig_id, new_resume in pending_resumes:
+                ctx.resume_map[orig_id] = new_resume.id
 
         print("\n--- PHASE 10: Migrating Applications & Status History ---")
         local_applications = source_session.execute(select(Application)).scalars().all()
+        pending_apps = []
         for la in local_applications:
             target_candidate_id = ctx.candidate_map.get(la.candidate_id)
             target_job_id = ctx.job_map.get(la.job_id)
@@ -548,9 +589,12 @@ def run_migration(
                 updated_at=la.updated_at or datetime.now(timezone.utc),
             )
             target_session.add(new_app)
-            target_session.flush()
-            ctx.application_map[la.id] = new_app.id
+            pending_apps.append((la.id, new_app))
             stats.log_insert("applications")
+        if pending_apps:
+            target_session.flush()
+            for orig_id, new_app in pending_apps:
+                ctx.application_map[orig_id] = new_app.id
 
         local_status_history = source_session.execute(select(ApplicationStatusHistory)).scalars().all()
         for lsh in local_status_history:
@@ -605,6 +649,7 @@ def run_migration(
 
         print("\n--- PHASE 11: Migrating Resume Studio Documents & Suggestions ---")
         local_rs_docs = source_session.execute(select(ResumeStudioDocument)).scalars().all()
+        pending_rs_docs = []
         for lrd in local_rs_docs:
             t_cand_id = ctx.candidate_map.get(lrd.candidate_id)
             if t_cand_id:
@@ -620,9 +665,12 @@ def run_migration(
                     updated_at=lrd.updated_at or datetime.now(timezone.utc),
                 )
                 target_session.add(new_doc)
-                target_session.flush()
-                ctx.resume_doc_map[lrd.id] = new_doc.id
+                pending_rs_docs.append((lrd.id, new_doc))
                 stats.log_insert("resume_studio_documents")
+        if pending_rs_docs:
+            target_session.flush()
+            for orig_id, new_doc in pending_rs_docs:
+                ctx.resume_doc_map[orig_id] = new_doc.id
 
         local_rs_suggs = source_session.execute(select(ResumeStudioSuggestion)).scalars().all()
         for lrs in local_rs_suggs:
@@ -646,6 +694,7 @@ def run_migration(
 
         print("\n--- PHASE 12: Migrating Assessments, Questions & Assignments ---")
         local_assessments = source_session.execute(select(Assessment)).scalars().all()
+        pending_assessments = []
         for la in local_assessments:
             t_rec_id = ctx.recruiter_map.get(la.recruiter_id)
             t_job_id = ctx.job_map.get(la.job_id) if la.job_id else None
@@ -674,11 +723,15 @@ def run_migration(
                 updated_at=la.updated_at or datetime.now(timezone.utc),
             )
             target_session.add(new_ass)
-            target_session.flush()
-            ctx.assessment_map[la.id] = new_ass.id
+            pending_assessments.append((la.id, new_ass))
             stats.log_insert("assessments")
+        if pending_assessments:
+            target_session.flush()
+            for orig_id, new_ass in pending_assessments:
+                ctx.assessment_map[orig_id] = new_ass.id
 
         local_ass_questions = source_session.execute(select(AssessmentQuestion)).scalars().all()
+        pending_ass_q = []
         for laq in local_ass_questions:
             t_ass_id = ctx.assessment_map.get(laq.assessment_id)
             t_qb_id = ctx.qb_map.get(laq.question_bank_id) if laq.question_bank_id else None
@@ -701,11 +754,15 @@ def run_migration(
                     response_time_seconds=getattr(laq, "response_time_seconds", 120),
                 )
                 target_session.add(new_aq)
-                target_session.flush()
-                ctx.assessment_q_map[laq.id] = new_aq.id
+                pending_ass_q.append((laq.id, new_aq))
                 stats.log_insert("assessment_questions")
+        if pending_ass_q:
+            target_session.flush()
+            for orig_id, new_aq in pending_ass_q:
+                ctx.assessment_q_map[orig_id] = new_aq.id
 
         local_assignments = source_session.execute(select(AssessmentAssignment)).scalars().all()
+        pending_assignments = []
         for laa in local_assignments:
             t_ass_id = ctx.assessment_map.get(laa.assessment_id)
             t_app_id = ctx.application_map.get(laa.application_id)
@@ -734,9 +791,12 @@ def run_migration(
                     submitted_automatically=bool(laa.submitted_automatically),
                 )
                 target_session.add(new_assign)
-                target_session.flush()
-                ctx.assignment_map[laa.id] = new_assign.id
+                pending_assignments.append((laa.id, new_assign))
                 stats.log_insert("assessment_assignments")
+        if pending_assignments:
+            target_session.flush()
+            for orig_id, new_assign in pending_assignments:
+                ctx.assignment_map[orig_id] = new_assign.id
 
         local_answers = source_session.execute(select(CandidateAnswer)).scalars().all()
         existing_candidate_answers = set(
@@ -894,6 +954,7 @@ def run_migration(
 
         print("\n--- PHASE 13: Migrating Interviews & Communications ---")
         local_interviews = source_session.execute(select(Interview)).scalars().all()
+        pending_interviews = []
         for li in local_interviews:
             t_app_id = ctx.application_map.get(li.application_id)
             t_rec_id = ctx.recruiter_map.get(li.recruiter_id)
@@ -937,11 +998,15 @@ def run_migration(
                     updated_at=li.updated_at or datetime.now(timezone.utc),
                 )
                 target_session.add(new_interview)
-                target_session.flush()
-                ctx.interview_map[li.id] = new_interview.id
+                pending_interviews.append((li.id, new_interview))
                 stats.log_insert("interviews")
+        if pending_interviews:
+            target_session.flush()
+            for orig_id, new_interview in pending_interviews:
+                ctx.interview_map[orig_id] = new_interview.id
 
         local_tickets = source_session.execute(select(SupportTicket)).scalars().all()
+        pending_tickets = []
         for lt in local_tickets:
             t_user_id = ctx.user_map.get(lt.user_id)
             if t_user_id:
@@ -966,9 +1031,12 @@ def run_migration(
                     closed_at=lt.closed_at,
                 )
                 target_session.add(new_ticket)
-                target_session.flush()
-                ctx.ticket_map[lt.id] = new_ticket.id
+                pending_tickets.append((lt.id, new_ticket))
                 stats.log_insert("support_tickets")
+        if pending_tickets:
+            target_session.flush()
+            for orig_id, new_ticket in pending_tickets:
+                ctx.ticket_map[orig_id] = new_ticket.id
 
         local_ticket_msgs = source_session.execute(select(SupportTicketMessage)).scalars().all()
         for ltm in local_ticket_msgs:
@@ -1064,7 +1132,6 @@ def run_migration(
                     updated_at=ls.updated_at or datetime.now(timezone.utc),
                 )
                 target_session.add(new_setting)
-                target_session.flush()
                 existing_settings_by_key[norm_key] = new_setting
                 stats.log_insert("platform_settings")
 

@@ -371,25 +371,23 @@ describe("SkillSphere Polished SaaS Login Page & Compact Segmented Role Selector
     expect(toggleButton).toHaveTextContent("Show");
   });
 
-  it("toggles forgot password help guidance", () => {
+  it("opens interactive forgot password flow and allows returning to login", () => {
     renderLoginPage("/login");
 
-    expect(
-      screen.queryByText(/Contact your SkillSphere administrator with your registered email address/i)
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Reset your password" })).not.toBeInTheDocument();
 
     const forgotBtn = screen.getByRole("button", { name: "Forgot password?" });
     fireEvent.click(forgotBtn);
 
-    expect(
-      screen.getByText(/Contact your SkillSphere administrator with your registered email address/i)
-    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Reset your password" })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Registered email address")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send Verification Code" })).toBeInTheDocument();
 
-    fireEvent.click(forgotBtn);
+    const backBtn = screen.getByRole("button", { name: /Back to login/i });
+    fireEvent.click(backBtn);
 
-    expect(
-      screen.queryByText(/Contact your SkillSphere administrator with your registered email address/i)
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Reset your password" })).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Email address")).toBeInTheDocument();
   });
 
   it("redirects to nextPath if next query parameter is present", async () => {

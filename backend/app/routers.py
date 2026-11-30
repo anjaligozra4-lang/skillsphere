@@ -4,16 +4,18 @@ import json
 import logging
 import math
 from pathlib import Path
+import secrets
 import shutil
 from uuid import uuid4
 from urllib.parse import urlsplit
 
 import fitz
+from jose import JWTError, jwt
 import pytesseract
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
-from sqlalchemy import case, delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -29,16 +31,20 @@ from app.core.security import (
     create_access_token,
     create_refresh_token_value,
     ensure_utc,
+    generate_otp_code,
     hash_opaque_token,
+    hash_otp,
     hash_password,
     isoformat_utc,
     utc_now,
+    verify_otp_hash,
     verify_password,
 )
 from app.database import get_db
 from app.email_service import (
     is_smtp_configured,
     missing_smtp_variables,
+    send_password_reset_email,
     smtp_configuration_instructions,
 )
 from app.assessment_service import refresh_assignment_lifecycle
@@ -64,6 +70,7 @@ from app.models import (
     EmailNotification,
     Job,
     JobSkill,
+    LoginOtpChallenge,
     RECRUITER_SETTABLE_STATUSES,
     Recruiter,
     RefreshToken,
@@ -137,6 +144,51 @@ class RefreshTokenRequest(BaseModel):
 
 class LogoutRequest(BaseModel):
     refresh_token: str | None = None
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).strip().lower()
+
+
+class VerifyResetOtpRequest(BaseModel):
+    email: EmailStr
+    otp: str = Field(min_length=6, max_length=6)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).strip().lower()
+
+    @field_validator("otp")
+    @classmethod
+    def validate_otp(cls, value: str) -> str:
+        val = value.strip()
+        if not val.isdigit() or len(val) != 6:
+            raise ValueError("OTP must be exactly 6 digits")
+        return val
+
+
+class ResetPasswordSubmitRequest(BaseModel):
+    email: EmailStr
+    reset_token: str = Field(min_length=16, max_length=1024)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).strip().lower()
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_password_length(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must not exceed 72 UTF-8 bytes")
+        return value
 
 
 class CandidateRequest(BaseModel):
@@ -502,6 +554,268 @@ def authenticated_user(user=Depends(current_user)):
         "email": user.email,
         "full_name": user.full_name,
         "role": user.role,
+    }
+
+
+@auth_router.post("/forgot-password/request-otp")
+def forgot_password_request_otp(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    email = payload.email
+    client_ip = _client_ip(request)
+    settings = get_settings()
+
+    # Rate limiting: max 15 requests per 15 min per IP, max 5 per email
+    _enforce_rate_limit(db, "forgot_pw_ip", client_ip, max_attempts=15, window_minutes=15, increment=False)
+    _enforce_rate_limit(db, "forgot_pw_email", email, max_attempts=5, window_minutes=15, increment=False)
+
+    user = db.scalar(select(User).where(func.lower(User.email) == email))
+
+    # Anti-enumeration: if user doesn't exist or is inactive, return generic 200 without exposing account existence
+    if not user or not user.is_active:
+        _enforce_rate_limit(db, "forgot_pw_ip", client_ip, max_attempts=15, window_minutes=15, increment=True)
+        _enforce_rate_limit(db, "forgot_pw_email", email, max_attempts=5, window_minutes=15, increment=True)
+        db.commit()
+        return {
+            "message": "If this email is registered, a password reset code has been sent.",
+            "email": email,
+        }
+
+    # User exists: check resend cooldown against active unconsumed challenges
+    active_challenge = db.scalar(
+        select(LoginOtpChallenge)
+        .where(
+            LoginOtpChallenge.user_id == user.id,
+            LoginOtpChallenge.consumed_at.is_(None),
+            LoginOtpChallenge.locked_at.is_(None),
+            LoginOtpChallenge.expires_at > utc_now(),
+        )
+        .order_by(LoginOtpChallenge.id.desc())
+        .limit(1)
+    )
+
+    now = utc_now()
+    cooldown_seconds = settings.otp_resend_cooldown_seconds
+    if active_challenge and active_challenge.last_sent_at:
+        last_sent = ensure_utc(active_challenge.last_sent_at) or now
+        elapsed = (now - last_sent).total_seconds()
+        if elapsed < cooldown_seconds:
+            retry_after = max(1, math.ceil(cooldown_seconds - elapsed))
+            raise HTTPException(
+                status_code=429,
+                detail=f"Please wait {retry_after} seconds before requesting a new verification code.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    # Invalidate any prior active unconsumed challenges for this user
+    db.execute(
+        update(LoginOtpChallenge)
+        .where(
+            LoginOtpChallenge.user_id == user.id,
+            LoginOtpChallenge.consumed_at.is_(None),
+        )
+        .values(consumed_at=now)
+    )
+
+    # Generate cryptographically secure OTP
+    otp_code = generate_otp_code()
+    otp_salt = secrets.token_hex(16)
+    otp_hash_val = hash_otp(otp_code, otp_salt)
+    challenge_token = secrets.token_urlsafe(32)
+    expire_minutes = max(1, settings.otp_expire_minutes)
+    expires_at = now + timedelta(minutes=expire_minutes)
+
+    challenge = LoginOtpChallenge(
+        user_id=user.id,
+        challenge_token=challenge_token,
+        otp_salt=otp_salt,
+        otp_hash=otp_hash_val,
+        attempts=0,
+        max_attempts=settings.otp_max_attempts,
+        resend_count=(active_challenge.resend_count + 1) if active_challenge else 0,
+        last_sent_at=now,
+        expires_at=expires_at,
+        ip_address=client_ip,
+    )
+    db.add(challenge)
+
+    # Update rate limits
+    _enforce_rate_limit(db, "forgot_pw_ip", client_ip, max_attempts=15, window_minutes=15, increment=True)
+    _enforce_rate_limit(db, "forgot_pw_email", email, max_attempts=5, window_minutes=15, increment=True)
+
+    db.commit()
+
+    # Dispatch email
+    send_password_reset_email(
+        to_email=user.email,
+        full_name=user.full_name,
+        otp_code=otp_code,
+        expire_minutes=expire_minutes,
+    )
+
+    return {
+        "message": "If this email is registered, a password reset code has been sent.",
+        "email": email,
+        "challenge_token": challenge_token,
+        "cooldown_seconds": cooldown_seconds,
+        "expire_minutes": expire_minutes,
+    }
+
+
+@auth_router.post("/forgot-password/verify-otp")
+def forgot_password_verify_otp(
+    payload: VerifyResetOtpRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    email = payload.email
+    client_ip = _client_ip(request)
+    settings = get_settings()
+
+    _enforce_rate_limit(db, "verify_otp_ip", client_ip, max_attempts=30, window_minutes=15, increment=False)
+
+    user = db.scalar(select(User).where(func.lower(User.email) == email))
+    if not user or not user.is_active:
+        raise HTTPException(status_code=400, detail="Invalid verification code or email.")
+
+    challenge = db.scalar(
+        select(LoginOtpChallenge)
+        .where(
+            LoginOtpChallenge.user_id == user.id,
+            LoginOtpChallenge.consumed_at.is_(None),
+        )
+        .order_by(LoginOtpChallenge.id.desc())
+        .limit(1)
+    )
+
+    if not challenge:
+        raise HTTPException(
+            status_code=400,
+            detail="No active password reset request found. Please request a new verification code.",
+        )
+
+    if challenge.locked_at is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Too many failed attempts. This code is locked. Please request a new verification code.",
+        )
+
+    now = utc_now()
+    challenge_expires = ensure_utc(challenge.expires_at) or now
+    if challenge_expires < now:
+        challenge.consumed_at = now
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="Verification code has expired. Please request a new verification code.",
+        )
+
+    if challenge.attempts >= challenge.max_attempts:
+        challenge.locked_at = now
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="Too many failed attempts. This code is locked. Please request a new verification code.",
+        )
+
+    is_valid = verify_otp_hash(payload.otp, challenge.otp_salt, challenge.otp_hash)
+    if not is_valid:
+        challenge.attempts += 1
+        if challenge.attempts >= challenge.max_attempts:
+            challenge.locked_at = now
+        db.commit()
+        remaining = max(0, challenge.max_attempts - challenge.attempts)
+        if remaining == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Incorrect verification code. Maximum attempts reached. This code has been locked.",
+            )
+        raise HTTPException(
+            status_code=400,
+            detail=f"Incorrect verification code. {remaining} attempt(s) remaining.",
+        )
+
+    # Valid OTP: consume challenge immediately
+    challenge.consumed_at = now
+
+    # Issue signed reset token (valid for 15 minutes)
+    reset_token_expires = now + timedelta(minutes=15)
+    reset_token = jwt.encode(
+        {
+            "sub": str(user.id),
+            "email": user.email,
+            "type": "password_reset",
+            "challenge_id": challenge.id,
+            "exp": reset_token_expires,
+        },
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+    db.commit()
+
+    return {
+        "message": "Verification code confirmed successfully.",
+        "reset_token": reset_token,
+        "email": user.email,
+    }
+
+
+@auth_router.post("/forgot-password/reset-password")
+def forgot_password_reset_password(
+    payload: ResetPasswordSubmitRequest,
+    db: Session = Depends(get_db),
+):
+    email = payload.email
+    settings = get_settings()
+
+    try:
+        token_payload = jwt.decode(
+            payload.reset_token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+        )
+    except JWTError:
+        raise HTTPException(
+            status_code=400,
+            detail="Password reset token is invalid or has expired. Please request a new code.",
+        )
+
+    if token_payload.get("type") != "password_reset":
+        raise HTTPException(status_code=400, detail="Invalid token type.")
+
+    token_email = (token_payload.get("email") or "").strip().lower()
+    if token_email != email:
+        raise HTTPException(
+            status_code=400,
+            detail="Reset token does not match the provided email address.",
+        )
+
+    user_id = int(token_payload.get("sub", 0))
+    user = db.get(User, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=400, detail="User account not found or inactive.")
+
+    # Update password
+    now = utc_now()
+    user.password_hash = hash_password(payload.new_password)
+    user.updated_at = now
+
+    # Invalidate all active refresh tokens for this user
+    db.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.user_id == user.id,
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    db.commit()
+
+    return {
+        "message": "Password has been reset successfully. Please log in with your new password.",
+        "email": user.email,
     }
 
 
