@@ -77,11 +77,11 @@ async def lifespan(_: FastAPI):
             logger.info("Database schema and platform defaults initialized successfully.")
         except Exception as exc:
             logger.critical(
-                "Database initialization failed (%s): %s",
+                "Database initialization failed (%s): %s. "
+                "Server will start in degraded mode so /health remains reachable.",
                 engine.url.render_as_string(hide_password=True),
                 exc,
             )
-            raise
     yield
 
 
@@ -153,6 +153,11 @@ for router in (
     classification_analyzer_router,
 ):
     app.include_router(router)
+
+
+@app.get("/", tags=["System"])
+def root() -> dict[str, str]:
+    return {"status": "ok", "service": settings.app_name, "health": "/health"}
 
 
 @app.get("/health", tags=["System"])
